@@ -9,7 +9,7 @@ def _statusline(path):
     samples = {}
     for name in WINDOWS:
         sample = data.get(name) or {}
-        captured = sample.get("captured_at") or data.get("captured_at")
+        captured = sample.get("captured_at", data.get("captured_at"))
         used = sample.get("used_percentage", sample.get("used_pct"))
         if captured and used is not None:
             reset = sample.get("resets_at")
@@ -66,7 +66,7 @@ def collect(ctx):
         if candidates:
             sample = max(candidates, key=lambda item: local_time(item[0]))
             stamp, source, used, reset = sample
-            data[name] = {"used_pct": used, "resets_at": reset}
+            data[name] = {"used_pct": used, "resets_at": reset, "captured_at": stamp}
             if newest is None or local_time(stamp) > local_time(newest):
                 newest = stamp
                 data.update(as_of=stamp, source=source)

@@ -40,9 +40,9 @@ def collect(config, state=None, logger=None):
 
     ctx_errors = []
     ctx = Context(config, state, settings(Projects, config.hub_projects_json),
-                  settings(Prices, config.data / "prices.json"), now, ctx_errors)
+                  settings(Prices, config.data / "prices.json"), now, ctx_errors, logger)
     state.prune(int(ctx.cutoff.timestamp() * 1_000_000_000))
-    runs, usage, statuses, limit_data, parse_errors, skipped = [], [], {}, {}, {}, 0
+    runs, usage, statuses, limit_data, parse_errors, skipped, damaged = [], [], {}, {}, {}, 0, 0
     for name, source in _SOURCES:
         error_count = len(ctx.errors)
         try:
@@ -64,6 +64,12 @@ def collect(config, state=None, logger=None):
             if parse_errors[name]:
                 ctx.errors.append(f"{name}: {parse_errors[name]} malformed JSONL record(s)")
         skipped += result.extra.get("skipped_zst", 0)
+        damaged += result.extra.get("damaged_zst", 0)
+    by_id = {run.id: run for run in runs}
+    for run in runs:
+        parent = by_id.get(run.parent_id)
+        if parent and run.id not in parent.children:
+            parent.children.append(run.id)
     # Persist aggregates independently of the database or snapshot. The next
     # pass can rebuild either from those aggregates if publication fails.
     state.save()
@@ -71,13 +77,18 @@ def collect(config, state=None, logger=None):
     heartbeat = {
         "last_pass": now.isoformat(timespec="milliseconds"), "version": __version__,
         "sources": statuses, "errors": list(dict.fromkeys(ctx.errors)), "skipped_zst": skipped,
-        "parse_errors": parse_errors, "run_counts": dict(sorted(Counter(run.tool for run in runs).items())),
+        "damaged_zst": damaged, "parse_errors": parse_errors,
+        "run_counts": dict(sorted(Counter(run.tool for run in runs).items())),
     }
     result = snapshot.build(config.machine, now, runs, totals, limit_data, heartbeat)
     if config.machine == "B":
         result["usage_daily_recent"] = recent
     heartbeat["pass_ms"] = round((perf_counter() - started) * 1000, 1)
-    snapshot.write(config.data, config.machine, result)
+    if config.machine == "A":
+        with pull.publication_lock:
+            snapshot.write(config.data, config.machine, result)
+    else:
+        snapshot.write(config.data, config.machine, result)
     elapsed_ms = round((perf_counter() - started) * 1000, 1)
     if heartbeat["errors"]:
         logger.warning("%s", "; ".join(heartbeat["errors"]))
@@ -98,11 +109,12 @@ def _run(config, once):
 
     def pull_loop():
         while not stop.is_set():
+            started = perf_counter()
             try:
                 _pull_merge(config)
             except Exception as exc:
                 log_exception(logger, "pull/merge", exc)
-            if once or stop.wait(config.pull_interval_s):
+            if once or stop.wait(max(0, config.pull_interval_s - (perf_counter() - started))):
                 return
 
     worker = None

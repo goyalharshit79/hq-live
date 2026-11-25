@@ -134,7 +134,7 @@ def _live_fields(path):
 
 def _live(ctx):
     sessions = {}
-    for path in (ctx.config.claude_home / "sessions").glob("*.json"):
+    for path, _ in ctx.files((ctx.config.claude_home / "sessions").glob("*.json")):
         if not path.stem.isdecimal() or not pid_alive(int(path.stem)):
             continue
         try:
@@ -212,7 +212,7 @@ def _run(ctx, result, path, stat, agg, live, by_path):
         parent_data = ctx.state.runs.get(str(parent_path), {})
         notice = parent_data.get("notifications", {}).get(path.stem.removeprefix("agent-"))
         try:
-            meta = ctx.state.cached(path.with_suffix(".meta.json"), _meta, {}) or {}
+            meta = ctx.state.cached(path.with_suffix(".meta.json"), _meta, {}, owner=str(path)) or {}
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             ctx.errors.append(f"claude metadata: {type(exc).__name__}")
         task = parent_data.get("agent_tasks", {}).get(meta.get("toolUseId"))

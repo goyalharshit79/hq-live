@@ -1,5 +1,7 @@
 import re
+from logging import getLogger
 
+from ..logsetup import log_exception
 from ..models import TOKEN_FIELDS, tokens
 from ..source import SourceResult, add_usage, append_run, make_run, track_model, track_time
 from ..state import binary_open, json_record
@@ -107,7 +109,8 @@ def collect(ctx):
     root = home / "sessions"
     if not root.exists():
         return SourceResult()
-    result = SourceResult(status="ok", extra={"skipped_zst": 0, "parse_errors": 0})
+    result = SourceResult(status="ok", extra={"skipped_zst": 0, "damaged_zst": 0, "parse_errors": 0})
+    zstd_errors = (EOFError, getattr(zstd, "ZstdError", EOFError))
     names = {}
     index = home / "session_index.jsonl"
     try:
@@ -148,8 +151,11 @@ def collect(ctx):
             sample = agg.get("limits")
             if sample and (latest is None or local_time(sample["as_of"]) > local_time(latest["as_of"])):
                 latest = sample
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
+        except (OSError, ValueError, TypeError, AttributeError, *zstd_errors) as exc:
             ctx.errors.append(f"codex file: {type(exc).__name__}")
+            if compressed and isinstance(exc, (*zstd_errors, OSError)):
+                result.extra["damaged_zst"] += 1
+                log_exception(ctx.logger or getLogger(__name__), f"codex archive {path.name}", exc)
     if latest:
         result.limits = dict(latest, machine=ctx.config.machine)
     return result

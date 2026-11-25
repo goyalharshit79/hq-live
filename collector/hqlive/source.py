@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from logging import Logger
 from typing import Protocol
 
 from .config import Config
@@ -27,6 +28,7 @@ class Context:
     prices: Prices
     now: datetime
     errors: list[str] = field(default_factory=list)
+    logger: Logger | None = None
 
     @property
     def cutoff(self):

@@ -1,10 +1,22 @@
 import json
+from copy import deepcopy
+from hashlib import sha1
+from pathlib import Path
 
 from .util import atomic_json, read_json
 
 
 def signature(stat):
     return dict(size=stat.st_size, mtime=stat.st_mtime_ns, inode_hint=stat.st_ino)
+
+
+def fingerprint(stream, offset):
+    stream.seek(0)
+    head = sha1(stream.read(min(offset, 4096))).hexdigest()
+    tail_start = max(0, offset - 256)
+    stream.seek(tail_start)
+    tail = sha1(stream.read(offset - tail_start)).hexdigest()
+    return [head, tail]
 
 
 class State:
@@ -18,16 +30,17 @@ class State:
         # replacements cannot cause a transcript delta to be applied twice.
         self.offsets = saved.get("offsets", {})
         self.metadata = saved.get("metadata", {})
+        self.opencode = saved.get("opencode", {})
         self.dirty = False
 
     def save(self):
         if self.dirty or not self.offsets_path.exists():
             atomic_json(self.offsets_path, self.offsets)
             atomic_json(self.path, {"runs": self.runs, "offsets": self.offsets,
-                                    "metadata": self.metadata})
+                                    "metadata": self.metadata, "opencode": self.opencode})
             self.dirty = False
 
-    def cached(self, path, reader, absent=None):
+    def cached(self, path, reader, absent=None, *, owner=None, max_age=False, mtime_only=False):
         key = str(path)
         try:
             current = signature(path.stat())
@@ -37,10 +50,13 @@ class State:
                 self.dirty = True
             return absent
         previous = self.metadata.get(key)
-        if previous and previous["signature"] == current:
-            return previous["value"]
+        if previous and previous.get("owner") == owner and previous.get("max_age", False) == max_age:
+            old = previous["signature"]
+            if old == current or (mtime_only and old["mtime"] == current["mtime"]):
+                return previous["value"]
         value = reader(path)
-        self.metadata[key] = {"signature": current, "value": value}
+        self.metadata[key] = {"signature": current, "value": value,
+                              "owner": owner, "max_age": max_age}
         self.dirty = True
         return value
 
@@ -49,17 +65,20 @@ class State:
         current = signature(stat)
         previous = self.offsets.get(key, {})
         offset = previous.get("offset", 0)
-        if previous == dict(current, offset=offset):
+        if all(previous.get(field) == value for field, value in current.items()):
             return self.runs[key]
         reset = (not previous or compressed or current["size"] < previous["size"]
                  or current["inode_hint"] != previous["inode_hint"]
                  or (current["size"] == previous["size"] and offset == current["size"]))
-        aggregate = {"tool": tool, "parse_errors": 0} if reset else self.runs[key]
-        offset = 0 if reset else offset
-        remaining = -1 if compressed else current["size"] - offset
         with opener(path) as stream:
-            if offset:
+            if not reset and offset:
+                # A legacy checkpoint cannot distinguish a rewrite from an append.
+                reset = previous.get("fingerprint") != fingerprint(stream, offset)
+            aggregate = {"tool": tool, "parse_errors": 0} if reset else deepcopy(self.runs[key])
+            offset = 0 if reset else offset
+            if not compressed:
                 stream.seek(offset)
+            remaining = -1 if compressed else current["size"] - offset
             while remaining:
                 raw = stream.readline(remaining)
                 if not raw.endswith(b"\n"):
@@ -71,8 +90,11 @@ class State:
                     parser(aggregate, raw)
                 except (ValueError, TypeError, AttributeError, OverflowError, KeyError):
                     aggregate["parse_errors"] += 1
+            mark = dict(current, offset=offset)
+            if not compressed:
+                mark["fingerprint"] = fingerprint(stream, offset)
         self.runs[key] = aggregate
-        self.offsets[key] = dict(current, offset=offset)
+        self.offsets[key] = mark
         self.dirty = True
         return aggregate
 
@@ -84,6 +106,27 @@ class State:
             del self.runs[key]
         if old:
             self.dirty = True
+        old_metadata = []
+        for key, entry in self.metadata.items():
+            owner = entry.get("owner")
+            path = Path(key)
+            if owner is None and path.suffixes[-2:] == [".meta", ".json"]:
+                owner = str(path.with_suffix("").with_suffix(".jsonl"))
+            pid_file = path.parent.name == "sessions" and path.stem.isdecimal()
+            expired = ((entry.get("max_age") or pid_file)
+                       and entry["signature"]["mtime"] < cutoff_ns)
+            if expired or (owner is not None and owner not in self.offsets):
+                old_metadata.append(key)
+                continue
+            try:
+                if not path.is_file():
+                    old_metadata.append(key)
+            except OSError:
+                # A temporarily inaccessible source has not necessarily vanished.
+                continue
+        for key in old_metadata:
+            del self.metadata[key]
+        self.dirty |= bool(old_metadata)
 
 
 def binary_open(path):

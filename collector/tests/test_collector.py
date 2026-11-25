@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from hqlive import snapshot
+from hqlive import pull, snapshot
 from hqlive.cli import collect, main
 from hqlive.config import Config
 from hqlive.models import tokens
@@ -250,11 +250,15 @@ def test_projects_prices_and_limits(config):
     })
     result = collect_snapshot(config)["limits"]["claude"]
     assert result["source"] == "desktop"
-    assert result["five_hour"] == {"used_pct": 25, "resets_at": None}
+    assert result["five_hour"] == {"used_pct": 25, "resets_at": None, "captured_at": result["as_of"]}
     assert result["seven_day"]["used_pct"] == 15
 
 
-def test_doctor_reports_last_heartbeat(config, capsys):
+def test_doctor_reports_last_heartbeat(config, capsys, monkeypatch):
+    def offline(*args, **kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(pull.subprocess, "run", offline)
     write_json(config.data / "config.json", {
         "claude_home": str(config.claude_home), "codex_home": str(config.codex_home),
         "claude_desktop_data": str(config.claude_desktop_data),
