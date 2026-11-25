@@ -1,0 +1,23 @@
+# runtime data (never commit)
+agents.json
+agents-*.json
+limits.json
+usage.sqlite*
+config.json
+state/
+logs/
+pulled/
+*.tmp
+
+# build output
+dist/
+app/**/bin/
+app/**/obj/
+app/**/.vs/
+*.user
+
+# python
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
