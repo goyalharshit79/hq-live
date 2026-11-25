@@ -1,4 +1,4 @@
-using CommunityToolkit.Mvvm.ComponentModel;
+﻿using CommunityToolkit.Mvvm.ComponentModel;
 using HqLive.Core;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -39,6 +39,7 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     public event Action<NotificationEvent>? Notification;
     public string HistoryPath => Path.Combine(Settings.DataFolder, "usage.sqlite");
     public int RunningCount => Snapshot?.Running.Count(run => run.Status == "running") ?? 0;
+    public int WaitingCount => Snapshot?.Running.Count(run => run.Status == "waiting") ?? 0;
     public string FiveHour => Formatters.Percent(Snapshot?.Limits?.Claude?.FiveHour?.UsedPct);
     public string TrayText => $"{RunningCount} running · 5-hour {FiveHour}";
 
@@ -263,12 +264,12 @@ internal sealed class RunRow(Run run, int depth) : ObservableObject
         "claude" => "\uE8BD",
         "codex" => "\uE943",
         "opencode" => "\uE756",
-        "job" => "\uE9F5",
+        "job" => "\uE7C4",
+        "orchestrator" => "\uE8B1",
         _ => "\uE8D4"
     };
 
     public Brush? StatusBrush { get => statusBrush; set => SetProperty(ref statusBrush, value); }
     public string Elapsed { get => elapsed; private set => SetProperty(ref elapsed, value); }
-    public void Tick(DateTimeOffset now) => Elapsed = Formatters.Duration(
-        Run.IsActive && Run.StartedAt is { } start ? (long)(now - start).TotalSeconds : Run.DurationSeconds);
+    public void Tick(DateTimeOffset now) => Elapsed = Formatters.RunRowDuration(Run, now);
 }

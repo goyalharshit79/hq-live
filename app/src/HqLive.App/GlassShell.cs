@@ -1,4 +1,4 @@
-using HqLive.App.Controls;
+﻿using HqLive.App.Controls;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;

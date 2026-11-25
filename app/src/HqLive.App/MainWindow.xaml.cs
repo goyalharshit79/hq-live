@@ -1,4 +1,4 @@
-using HqLive.App.Controls;
+﻿using HqLive.App.Controls;
 using HqLive.Core;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -166,8 +166,8 @@ internal sealed partial class MainWindow : Window
     {
         if (liveLabel is not null)
             liveLabel.Text = model.Snapshot is null ? "No data yet" :
-                model.Snapshot.GeneratedAt is null ? "Live Â· update time unavailable" :
-                $"Live Â· updated {Formatters.Ago(model.Snapshot.GeneratedAt, model.Now)}";
+                model.Snapshot.GeneratedAt is null ? "Live \u00B7 update time unavailable" :
+                $"Live \u00B7 updated {Formatters.Ago(model.Snapshot.GeneratedAt, model.Now)}";
         if (staleBadge is not null)
             staleBadge.Visibility = model.Snapshot?.GeneratedAt is { } generated && model.Now - generated > TimeSpan.FromSeconds(60)
                 ? Visibility.Visible : Visibility.Collapsed;

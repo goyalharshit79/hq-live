@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace HqLive.Core;
@@ -31,6 +31,7 @@ public sealed record Run
     public string? Entrypoint { get; init; }
     public DateTimeOffset? StartedAt { get; init; }
     public DateTimeOffset? UpdatedAt { get; init; }
+    public DateTimeOffset? IdleSince { get; init; }
     public DateTimeOffset? EndedAt { get; init; }
     [JsonPropertyName("duration_s")] public long? DurationSeconds { get; init; }
     public Tokens Tokens { get; init; } = new();

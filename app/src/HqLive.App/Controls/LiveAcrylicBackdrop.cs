@@ -1,4 +1,4 @@
-using Microsoft.UI.Composition;
+﻿using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -42,7 +42,7 @@ internal sealed class LiveAcrylicBackdrop : SystemBackdrop
         var defaults = GetDefaultSystemBackdropConfiguration(target, root);
         if (defaults is null) return;
         bool dark = (root.Content as FrameworkElement)?.ActualTheme == ElementTheme.Dark;
-        var tint = dark ? Color.FromArgb(255, 22, 23, 26) : Color.FromArgb(255, 245, 246, 248);
+        var tint = dark ? Color.FromArgb(255, 26, 27, 30) : Color.FromArgb(255, 242, 243, 245);
         if (root.Content is Microsoft.UI.Xaml.Controls.Panel panel)
             panel.Background = new SolidColorBrush(tint);
         if (!VisualPreferences.Transparent || !DesktopAcrylicController.IsSupported())
@@ -64,8 +64,8 @@ internal sealed class LiveAcrylicBackdrop : SystemBackdrop
                 controller.AddSystemBackdropTarget(target);
             }
             controller.TintColor = controller.FallbackColor = tint;
-            controller.TintOpacity = dark ? .22f : .10f;
-            controller.LuminosityOpacity = dark ? .40f : .55f;
+            controller.TintOpacity = dark ? .45f : .35f;
+            controller.LuminosityOpacity = dark ? .55f : .75f;
             if (root.Content is Microsoft.UI.Xaml.Controls.Panel acrylicPanel)
                 acrylicPanel.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         }

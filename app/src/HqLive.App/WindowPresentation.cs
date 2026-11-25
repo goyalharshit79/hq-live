@@ -1,4 +1,4 @@
-using HqLive.Core;
+﻿using HqLive.Core;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;

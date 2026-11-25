@@ -1,11 +1,11 @@
-<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:glass="using:HqLive.App.Controls">
   <ResourceDictionary.ThemeDictionaries>
     <ResourceDictionary x:Key="Light">
       <SolidColorBrush x:Key="PrimaryBrush" Color="#1D1D1F"/>
-      <SolidColorBrush x:Key="SecondaryBrush" Color="#6E6E73"/>
-      <SolidColorBrush x:Key="TertiaryBrush" Color="#8E8E93"/>
+      <SolidColorBrush x:Key="SecondaryBrush" Color="#202024"/>
+      <SolidColorBrush x:Key="TertiaryBrush" Color="#202024"/>
       <SolidColorBrush x:Key="EdgeBrush" Color="#14000000"/>
       <SolidColorBrush x:Key="TrackBrush" Color="#1A000000"/>
       <SolidColorBrush x:Key="SurfaceBrush" Color="#F7F7F8"/>
@@ -17,7 +17,7 @@
       <SolidColorBrush x:Key="FailedBrush" Color="#B26B5A"/>
       <SolidColorBrush x:Key="DoneBrush" Color="#9A9AA0"/>
       <SolidColorBrush x:Key="SlateBrush" Color="#5B6B82"/>
-      <SolidColorBrush x:Key="GlassCaptionBrush" Color="#404046"/>
+      <SolidColorBrush x:Key="GlassCaptionBrush" Color="#202024"/>
       <Color x:Key="SystemAccentColor">#5B6B82</Color>
       <StaticResource x:Key="FocusVisualPrimaryBrush" ResourceKey="SlateBrush"/>
       <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="HoverBrush"/>
@@ -26,8 +26,8 @@
     </ResourceDictionary>
     <ResourceDictionary x:Key="Dark">
       <SolidColorBrush x:Key="PrimaryBrush" Color="#F5F5F7"/>
-      <SolidColorBrush x:Key="SecondaryBrush" Color="#A1A1A6"/>
-      <SolidColorBrush x:Key="TertiaryBrush" Color="#7C7C80"/>
+      <SolidColorBrush x:Key="SecondaryBrush" Color="#EEEEF3"/>
+      <SolidColorBrush x:Key="TertiaryBrush" Color="#EEEEF3"/>
       <SolidColorBrush x:Key="EdgeBrush" Color="#14FFFFFF"/>
       <SolidColorBrush x:Key="TrackBrush" Color="#1AFFFFFF"/>
       <SolidColorBrush x:Key="SurfaceBrush" Color="#1E1F22"/>
@@ -39,7 +39,7 @@
       <SolidColorBrush x:Key="FailedBrush" Color="#C98A78"/>
       <SolidColorBrush x:Key="DoneBrush" Color="#6E6E73"/>
       <SolidColorBrush x:Key="SlateBrush" Color="#9AA8BE"/>
-      <SolidColorBrush x:Key="GlassCaptionBrush" Color="#BABAC0"/>
+      <SolidColorBrush x:Key="GlassCaptionBrush" Color="#EEEEF3"/>
       <Color x:Key="SystemAccentColor">#9AA8BE</Color>
       <StaticResource x:Key="FocusVisualPrimaryBrush" ResourceKey="SlateBrush"/>
       <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="HoverBrush"/>
@@ -134,7 +134,7 @@
       <Border Margin="{Binding Indent}" Width="1" Background="{ThemeResource EdgeBrush}" Visibility="{Binding TreeVisibility}"/>
       <glass:StatusDot Grid.Column="1" IsRunning="{Binding IsRunning}" Background="{Binding StatusBrush}"/>
       <glass:GlassPane Grid.Column="2" Width="28" Height="28" CornerRadius="9" Variant="Thin" VerticalAlignment="Center">
-        <FontIcon FontFamily="Segoe Fluent Icons" FontSize="16" Glyph="{Binding Glyph}"/>
+        <FontIcon FontFamily="Segoe Fluent Icons" FontSize="16" Foreground="{ThemeResource PrimaryBrush}" Glyph="{Binding Glyph}"/>
       </glass:GlassPane>
       <StackPanel Grid.Column="3" VerticalAlignment="Center">
         <TextBlock Text="{Binding Title}" Style="{StaticResource LiveBodyStrongText}" TextTrimming="CharacterEllipsis"/>

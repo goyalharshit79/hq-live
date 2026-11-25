@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 
 namespace HqLive.Core;
 
@@ -40,6 +40,17 @@ public static class Formatters
         if (magnitude < 1000) return count.ToString(CultureInfo.InvariantCulture);
         if (magnitude < 999_950) return FormattableString.Invariant($"{count / 1000m:0.#}k");
         return FormattableString.Invariant($"{count / 1_000_000m:0.#}M");
+    }
+
+    public static string RunRowDuration(Run run, DateTimeOffset now)
+    {
+        if (run.Status == "waiting")
+        {
+            var since = run.IdleSince ?? run.UpdatedAt;
+            return since is { } idle ? $"idle {Duration((long)(now - idle).TotalSeconds)}" : "idle";
+        }
+        return Duration(run.IsActive && run.StartedAt is { } start
+            ? (long)(now - start).TotalSeconds : run.DurationSeconds);
     }
 
     public static string Duration(long? seconds)

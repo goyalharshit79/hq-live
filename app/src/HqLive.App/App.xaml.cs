@@ -1,4 +1,4 @@
-using CommunityToolkit.Mvvm.Input;
+﻿using CommunityToolkit.Mvvm.Input;
 using H.NotifyIcon;
 using HqLive.Core;
 using Microsoft.UI.Dispatching;

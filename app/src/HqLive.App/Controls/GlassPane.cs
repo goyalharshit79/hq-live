@@ -1,5 +1,6 @@
-using Microsoft.Graphics.Canvas;
+﻿using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Effects;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.UI.Composition;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
@@ -37,7 +38,9 @@ public sealed class GlassPane : ContentControl
     private DropShadow? shadow;
     private bool attached;
     private bool hovered;
-    private static bool displacementSupported = true;
+    private enum EdgeEffect { ExposureAndSaturation, BlurOnly, Unavailable }
+    private static EdgeEffect edgeEffect;
+    private static bool edgeEffectLogged;
     private static bool blurSupported = true;
 
     public GlassPane()
@@ -70,8 +73,7 @@ public sealed class GlassPane : ContentControl
         {
             resize.Stop();
             if (!attached) return;
-            if (resources.Count == 0 || !Refracts || !VisualPreferences.Transparent || !VisualPreferences.Refract)
-                Render();
+            if (resources.Count == 0) Render();
             else resize.Start();
         };
         ActualThemeChanged += (_, _) => Render();
@@ -124,12 +126,27 @@ public sealed class GlassPane : ContentControl
 
         try
         {
-            var fill = Own(compositor.CreateSpriteVisual());
-            fill.Size = size;
-            fill.Clip = Own(compositor.CreateGeometricClip(Rounded()));
-            fill.Brush = chip && VisualPreferences.Transparent
-                ? Own(compositor.CreateColorBrush(dark ? Neutral(.84f, 0) : Neutral(.74f, 255)))
-                : Material(compositor, size, radius, dark) ?? Own(compositor.CreateColorBrush(solid));
+            var material = Own(compositor.CreateContainerVisual());
+            material.Size = size;
+            material.Clip = Own(compositor.CreateGeometricClip(Rounded()));
+            bool transparent = VisualPreferences.Transparent;
+            var blur = transparent && !chip ? Backdrop(compositor) : null;
+            if (blur is not null) AddMaterialLayer(blur);
+            if (blur is not null && Refracts && VisualPreferences.Refract &&
+                size.X >= 120 && size.Y >= 40 && size.X <= 1400 && size.Y <= 1800 &&
+                LensEdge(compositor, size, radius) is { } edge)
+                AddMaterialLayer(edge);
+            float tint = (dark, Variant) switch
+            {
+                (true, GlassVariant.Thin) => .045f,
+                (true, GlassVariant.Thick) => .09f,
+                (true, _) => .06f,
+                (false, GlassVariant.Thin) => .30f,
+                (false, GlassVariant.Thick) => .55f,
+                _ => .42f
+            };
+            AddMaterialLayer(Own(compositor.CreateColorBrush(transparent && (chip || blur is not null)
+                ? Neutral(tint, 255) : solid)));
 
             // The shadow uses a rounded alpha mask and lives outside the clipped material.
             if (!chip)
@@ -151,18 +168,43 @@ public sealed class GlassPane : ContentControl
                 shadow.Color = Microsoft.UI.Colors.Black;
                 shadow.Opacity = dark ? .38f : .10f;
                 shadowVisual.Shadow = shadow;
-                layer.Children.InsertAtTop(shadowVisual);
+                // The shadow should fall around the glass, without darkening its translucent center.
+                var outsideShadow = Own(compositor.CreateContainerVisual());
+                outsideShadow.Size = size;
+                try
+                {
+                    var device = CanvasDevice.GetSharedDevice();
+                    using var outer = CanvasGeometry.CreateRectangle(device, -80, -80, size.X + 160, size.Y + 160);
+                    using var inner = CanvasGeometry.CreateRoundedRectangle(device, 0, 0, size.X, size.Y, radius, radius);
+                    var outside = Own(outer.CombineWith(inner, Matrix3x2.Identity, CanvasGeometryCombine.Exclude));
+                    var geometry = Own(compositor.CreatePathGeometry(new CompositionPath(outside)));
+                    outsideShadow.Clip = Own(compositor.CreateGeometricClip(geometry));
+                    outsideShadow.Children.InsertAtTop(shadowVisual);
+                    layer.Children.InsertAtTop(outsideShadow);
+                }
+                catch (Exception error) when (IsGraphicsError(error))
+                {
+                    Debug.WriteLine($"Glass shadow clip unavailable: {error.Message}");
+                }
             }
-            layer.Children.InsertAtTop(fill);
+            layer.Children.InsertAtTop(material);
+
+            void AddMaterialLayer(CompositionBrush brush)
+            {
+                var sprite = Own(compositor.CreateSpriteVisual());
+                sprite.Size = size;
+                sprite.Brush = brush;
+                material.Children.InsertAtTop(sprite);
+            }
 
             var optics = Own(compositor.CreateShapeVisual());
             optics.Size = size;
             optics.Clip = Own(compositor.CreateGeometricClip(Rounded()));
             var sheen = Own(compositor.CreateSpriteShape(Rounded()));
-            sheen.FillBrush = Gradient(Vector2.Zero, new Vector2(0, .35f), dark ? .05f : .10f, 0);
+            sheen.FillBrush = Gradient(Vector2.Zero, new Vector2(0, .35f), dark ? .06f : .10f, 0);
             var rim = Own(compositor.CreateSpriteShape(Rounded(.5f)));
             rim.StrokeThickness = 1;
-            rim.StrokeBrush = Gradient(Vector2.Zero, Vector2.One, dark ? .32f : .75f, dark ? .06f : .15f);
+            rim.StrokeBrush = Gradient(Vector2.Zero, Vector2.One, dark ? .30f : .85f, dark ? .05f : .20f);
             var reflection = Own(compositor.CreateSpriteShape(Rounded(1.5f)));
             reflection.StrokeThickness = 1;
             reflection.StrokeBrush = Gradient(new Vector2(0, .82f), Vector2.UnitY, 0, dark ? .08f : .20f);
@@ -212,67 +254,88 @@ public sealed class GlassPane : ContentControl
         }
     }
 
-    private CompositionBrush? Material(Compositor compositor, Vector2 size, float radius, bool dark)
+    private CompositionEffectBrush? Backdrop(Compositor compositor)
     {
-        if (!VisualPreferences.Transparent || !blurSupported) return null;
-        bool refract = Refracts && VisualPreferences.Refract && displacementSupported && size.X >= 120 &&
-            size.Y >= 40 && size.X <= 1400 && size.Y <= 1800;
-        if (refract)
+        if (!blurSupported) return null;
+        try
         {
-            try { return CreateBrush(withMap: true); }
-            catch (Exception error) when (IsGraphicsError(error))
-            {
-                Debug.WriteLine(error);
-                displacementSupported = false;
-            }
+            using var blur = Blur(Variant switch { GlassVariant.Thin => 14, GlassVariant.Thick => 36, _ => 24 });
+            using var factory = compositor.CreateEffectFactory(blur);
+            return BindBackdrop(compositor, factory);
         }
-        try { return CreateBrush(withMap: false); }
         catch (Exception error) when (IsGraphicsError(error))
         {
-            Debug.WriteLine(error);
+            Debug.WriteLine($"Glass backdrop blur unavailable: {error.Message}");
             blurSupported = false;
             return null;
         }
+    }
 
-        CompositionEffectBrush CreateBrush(bool withMap)
+    private CompositionMaskBrush? LensEdge(Compositor compositor, Vector2 size, float radius)
+    {
+        if (edgeEffect == EdgeEffect.Unavailable) return null;
+        int first = resources.Count;
+        try
         {
-            using var blur = new GaussianBlurEffect
+            var device = CanvasDevice.GetSharedDevice();
+            var graphics = Own(CanvasComposition.CreateCompositionGraphicsDevice(compositor, device));
+            var surface = Own(LensEdgeMasks.Create(graphics, device, size, radius));
+            var mask = Own(compositor.CreateSurfaceBrush(surface));
+            mask.Stretch = CompositionStretch.Fill;
+
+            using var blur = Blur(10);
+            var edge = Own(compositor.CreateMaskBrush());
+            edge.Mask = mask;
+            if (edgeEffect == EdgeEffect.ExposureAndSaturation)
             {
-                Source = new CompositionEffectSourceParameter("Backdrop"),
-                BlurAmount = Variant switch { GlassVariant.Thin => 14, GlassVariant.Thick => 36, _ => 24 },
-                BorderMode = EffectBorderMode.Hard
-            };
-            using var saturation = new SaturationEffect { Source = blur, Saturation = 1.15f };
-            using var displacement = withMap ? new DisplacementMapEffect
-            {
-                Source = saturation, Displacement = new CompositionEffectSourceParameter("Lens"),
-                XChannelSelect = EffectChannelSelect.Red, YChannelSelect = EffectChannelSelect.Green, Amount = 14
-            } : null;
-            using var tint = new ColorSourceEffect
-            {
-                // Raise the base tint to protect text against bright/dark desktop content.
-                Color = dark
-                    ? Neutral(Variant == GlassVariant.Thick ? .87f : .84f, 0)
-                    : Neutral(Variant == GlassVariant.Thick ? .78f : .74f, 255)
-            };
-            using var composite = new CompositeEffect { Mode = Microsoft.Graphics.Canvas.CanvasComposite.SourceOver };
-            composite.Sources.Add(displacement is null ? saturation : displacement);
-            composite.Sources.Add(tint);
-            using var factory = compositor.CreateEffectFactory(composite);
-            var brush = Own(factory.CreateBrush());
-            brush.SetSourceParameter("Backdrop", Own(compositor.CreateBackdropBrush()));
-            if (withMap)
-            {
-                var device = CanvasDevice.GetSharedDevice();
-                var graphics = Own(CanvasComposition.CreateCompositionGraphicsDevice(compositor, device));
-                var surface = Own(DisplacementMaps.Create(graphics, device, size, radius));
-                var map = Own(compositor.CreateSurfaceBrush(surface));
-                map.Stretch = CompositionStretch.None;
-                map.HorizontalAlignmentRatio = map.VerticalAlignmentRatio = 0;
-                brush.SetSourceParameter("Lens", map);
+                try
+                {
+                    using var exposure = new ExposureEffect { Source = blur, Exposure = .20f };
+                    using var saturation = new SaturationEffect { Source = exposure, Saturation = 1.3f };
+                    using var factory = compositor.CreateEffectFactory(saturation);
+                    edge.Source = BindBackdrop(compositor, factory);
+                }
+                catch (Exception error) when (IsGraphicsError(error))
+                {
+                    Debug.WriteLine($"Glass edge adjustments unavailable: {error.Message}");
+                    edgeEffect = EdgeEffect.BlurOnly;
+                    edgeEffectLogged = false;
+                }
             }
-            return brush;
+            if (edgeEffect == EdgeEffect.BlurOnly)
+            {
+                using var factory = compositor.CreateEffectFactory(blur);
+                edge.Source = BindBackdrop(compositor, factory);
+            }
+            if (!edgeEffectLogged)
+            {
+                Debug.WriteLine($"Glass edge band active: {edgeEffect}");
+                edgeEffectLogged = true;
+            }
+            return edge;
         }
+        catch (Exception error) when (IsGraphicsError(error))
+        {
+            Debug.WriteLine($"Glass edge band unavailable: {error.Message}");
+            edgeEffect = EdgeEffect.Unavailable;
+            for (int index = resources.Count - 1; index >= first; index--) resources[index].Dispose();
+            resources.RemoveRange(first, resources.Count - first);
+            return null;
+        }
+    }
+
+    private static GaussianBlurEffect Blur(float amount) => new()
+    {
+        Source = new CompositionEffectSourceParameter("Backdrop"),
+        BlurAmount = amount,
+        BorderMode = EffectBorderMode.Hard
+    };
+
+    private CompositionEffectBrush BindBackdrop(Compositor compositor, CompositionEffectFactory factory)
+    {
+        var brush = Own(factory.CreateBrush());
+        brush.SetSourceParameter("Backdrop", Own(compositor.CreateBackdropBrush()));
+        return brush;
     }
 
     private void FollowPointer(object sender, PointerRoutedEventArgs args)

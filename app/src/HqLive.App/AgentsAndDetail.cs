@@ -1,4 +1,4 @@
-using HqLive.App.Controls;
+﻿using HqLive.App.Controls;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 using HqLive.Core;

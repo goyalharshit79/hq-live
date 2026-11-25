@@ -1,4 +1,4 @@
-using HqLive.Core;
+﻿using HqLive.Core;
 
 namespace HqLive.Core.Tests;
 

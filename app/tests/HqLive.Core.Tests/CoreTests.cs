@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using HqLive.Core;
 
 namespace HqLive.Core.Tests;
@@ -54,6 +54,60 @@ public sealed class CoreTests
         Assert.Empty(snapshot.Heartbeats["A"].Errors);
         Assert.Equal(38.25, snapshot.Heartbeats["A"].PassMs);
         Assert.Null(snapshot.Limits?.Claude?.FiveHour);
+    }
+
+    [Theory]
+    [InlineData("waiting", ",\"idle_since\":\"2026-11-25T11:34:00+03:30\"", "idle 1h 56m")]
+    [InlineData("waiting", "", "idle 2m 00s")]
+    [InlineData("running", ",\"idle_since\":\"2026-11-25T08:04:00Z\"", "3h 00m")]
+    [InlineData("done", "", "12s")]
+    public void RunRowsUseIdleTimeOnlyForWaiting(string status, string idleField, string expected)
+    {
+        string payload = $$"""
+            {"status":"{{status}}","updated_at":"2026-11-25T09:58:00Z",
+             "started_at":"2026-11-25T07:00:00Z","duration_s":12{{idleField}}}
+            """;
+        var run = Assert.IsType<Run>(JsonSerializer.Deserialize<Run>(payload, LiveJson.Options));
+        var now = new DateTimeOffset(2026, 11, 25, 10, 0, 0, TimeSpan.Zero);
+        Assert.Equal(expected, Formatters.RunRowDuration(run, now));
+    }
+
+    [Fact]
+    public void WaitingWithoutTimestampsDoesNotInventAnIdleDuration()
+    {
+        var run = new Run { Status = "waiting", StartedAt = DateTimeOffset.UnixEpoch, DurationSeconds = 20 };
+        Assert.Equal("idle", Formatters.RunRowDuration(run, DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void AppSourcesHaveUtf8BomAndNoMojibake()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "HqLive.sln")))
+            root = root.Parent;
+        Assert.NotNull(root);
+
+        var utf8 = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true);
+        var sources = Sources(root).ToArray();
+        Assert.NotEmpty(sources);
+        foreach (string path in sources)
+        {
+            byte[] bytes = File.ReadAllBytes(path);
+            Assert.True(bytes.AsSpan().StartsWith(utf8.Preamble), $"Missing UTF-8 BOM in {path}");
+            string text = utf8.GetString(bytes.AsSpan(utf8.Preamble.Length));
+            Assert.False(text.Contains('\u00C2'), $"Unexpected U+00C2 in {path}");
+        }
+
+        static IEnumerable<string> Sources(DirectoryInfo folder)
+        {
+            foreach (var file in folder.EnumerateFiles())
+                if (file.Extension is ".cs" or ".xaml") yield return file.FullName;
+            foreach (var child in folder.EnumerateDirectories())
+            {
+                if (child.Name is "bin" or "obj") continue;
+                foreach (string path in Sources(child)) yield return path;
+            }
+        }
     }
 
     [Theory]

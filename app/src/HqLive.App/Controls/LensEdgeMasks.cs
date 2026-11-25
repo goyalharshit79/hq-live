@@ -1,4 +1,4 @@
-using System.Numerics;
+﻿using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.UI.Composition;
 using Microsoft.UI.Composition;
@@ -7,17 +7,17 @@ using Windows.Graphics.DirectX;
 
 namespace HqLive.App.Controls;
 
-internal static class DisplacementMaps
+internal static class LensEdgeMasks
 {
     // Retain pixels across page refreshes. Each pane owns and releases its GPU surface.
     private const int Capacity = 12;
-    private readonly record struct MapKey(int Width, int Height, int Radius);
-    private static readonly LinkedList<(MapKey Key, byte[] Pixels)> cache = new();
+    private readonly record struct MaskKey(int Width, int Height, int Radius);
+    private static readonly LinkedList<(MaskKey Key, byte[] Pixels)> cache = new();
 
     public static CompositionDrawingSurface Create(CompositionGraphicsDevice graphics, CanvasDevice device,
         Vector2 size, float radius)
     {
-        var key = new MapKey((int)Math.Ceiling(size.X), (int)Math.Ceiling(size.Y), (int)Math.Round(radius));
+        var key = new MaskKey((int)Math.Ceiling(size.X), (int)Math.Ceiling(size.Y), (int)Math.Round(radius));
         var match = cache.First;
         while (match is not null && match.Value.Key != key) match = match.Next;
         byte[] pixels;
@@ -48,7 +48,7 @@ internal static class DisplacementMaps
         }
     }
 
-    private static byte[] Generate(MapKey key)
+    private static byte[] Generate(MaskKey key)
     {
         byte[] pixels = new byte[checked(key.Width * key.Height * 4)];
         var half = new Vector2(key.Width, key.Height) / 2;
@@ -60,14 +60,13 @@ internal static class DisplacementMaps
             var q = Vector2.Abs(p) - straight;
             var corner = Vector2.Max(q, Vector2.Zero);
             float distance = corner.Length() + Math.Min(Math.Max(q.X, q.Y), 0) - key.Radius;
-            float edge = Math.Clamp(1 + distance / 10, 0, 1);
-            var normal = corner.LengthSquared() > 0 ? Vector2.Normalize(corner) :
-                (q.X > q.Y ? Vector2.UnitX : Vector2.UnitY);
-            float weight = edge * edge * (3 - 2 * edge) * 127;
-            int offset = (y * key.Width + x) * 4;
-            pixels[offset + 1] = (byte)MathF.Round(127.5f - MathF.CopySign(normal.Y * weight, p.Y));
-            pixels[offset + 2] = (byte)MathF.Round(127.5f - MathF.CopySign(normal.X * weight, p.X));
-            pixels[offset + 3] = 255;
+            float inward = -distance;
+            float coverage = Math.Clamp(inward + .5f, 0, 1);
+            float fade = Math.Clamp(1 - inward / 14, 0, 1);
+            float top = 1 - (y + .5f) / key.Height;
+            float alpha = coverage * fade * fade * (3 - 2 * fade) * (.82f + .18f * top);
+            // A black premultiplied pixel with this alpha is all the mask brush needs.
+            pixels[(y * key.Width + x) * 4 + 3] = (byte)MathF.Round(alpha * 255);
         }
         return pixels;
     }

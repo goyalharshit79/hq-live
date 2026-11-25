@@ -1,4 +1,4 @@
-using HqLive.App.Controls;
+﻿using HqLive.App.Controls;
 using HqLive.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -31,8 +31,10 @@ internal sealed partial class MainWindow
         liveHeader.Children.Add(liveLabel);
         liveHeader.Children.Add(MachineStrip());
         liveHeader.Children.Add(staleBadge);
-        var headline = Text(model.RunningCount > 0 ? $"{model.RunningCount} running" : "Nothing running", "Title");
-        if (model.RunningCount > 0)
+        int running = model.RunningCount, waiting = model.WaitingCount;
+        var headline = Text(running + waiting == 0
+            ? "Nothing running" : $"{running} running \u00B7 {waiting} waiting", "Title");
+        if (running > 0)
         {
             var tools = snapshot.Running.Where(run => run.Status == "running")
                 .GroupBy(run => run.Tool ?? "Unknown")
@@ -74,13 +76,21 @@ internal sealed partial class MainWindow
         body.Children.Add(Stack(Text("Running now", "Subtitle"), RunButtons(snapshot.Running, "No running or waiting agents.")));
         var finished = snapshot.RecentFinished.Where(run =>
             (run.EndedAt ?? run.UpdatedAt)?.LocalDateTime.Date == model.Now.LocalDateTime.Date).ToArray();
+        var finishedRows = Stack(Divider(), RunButtons(finished, "No runs finished today.", group: false));
+        finishedRows.Spacing = 0;
         var expander = Name(new Expander
         {
-            Header = Text($"Finished today · {finished.Length}", "BodyStrong"), IsExpanded = recentExpanded,
+            Header = Text($"Finished today \u00B7 {finished.Length}", "BodyStrong"), IsExpanded = recentExpanded,
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Content = RunButtons(finished, "No runs finished today.", group: false),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+            Content = finishedRows, Padding = new Thickness(0, 0, 0, 4)
         }, "Finished today");
+        // The header has its own background in the WinUI template.
+        var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        foreach (string key in new[] { "ExpanderHeaderBackground", "ExpanderHeaderBorderBrush",
+            "ExpanderHeaderBorderPointerOverBrush", "ExpanderHeaderBorderPressedBrush",
+            "ExpanderContentBackground", "ExpanderContentBorderBrush" })
+            expander.Resources[key] = transparent;
+        expander.Resources["ExpanderHeaderBorderThickness"] = new Thickness(0);
         expander.Expanding += (_, _) => recentExpanded = true;
         expander.Collapsed += (_, _) => recentExpanded = false;
         body.Children.Add(Card(expander, new Thickness(0)));
@@ -183,7 +193,13 @@ internal sealed partial class MainWindow
 
     private UIElement RunButtons(IReadOnlyList<Run> runs, string empty, bool group = true)
     {
-        if (runs.Count == 0) return group ? Card(Secondary(empty)) : Secondary(empty);
+        if (runs.Count == 0)
+        {
+            var message = Secondary(empty);
+            if (group) return Card(message);
+            message.Margin = new Thickness(16, 10, 16, 10);
+            return message;
+        }
         var list = Stack();
         list.Spacing = 0;
         var ordered = runs.OrderByDescending(run => run.UpdatedAt).ToArray();

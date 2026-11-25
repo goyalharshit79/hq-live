@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using HqLive.Core;
 using Microsoft.Data.Sqlite;
 

@@ -1,4 +1,4 @@
-namespace HqLive.Core;
+﻿namespace HqLive.Core;
 
 public enum NotificationKind { Finished, Failed, Limit60, Limit85, WorkerOffline }
 public sealed record NotificationEvent(NotificationKind Kind, string Key, string Title, string Body);
