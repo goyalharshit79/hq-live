@@ -7,7 +7,7 @@ from ..util import excerpt, local_time, pid_alive, read_json
 
 _TYPES = ("assistant", "user", "attachment", "system", "custom-title", "agent-name")
 _ACTIVITY_TYPES = ("assistant", "user", "attachment")
-_PARSER_VERSION = 1  # Older checkpoints counted metadata timestamps as activity.
+_PARSER_VERSION = 2  # Rebuild checkpoints that may have stored placeholder models.
 _JSON_TOKENS = re.compile(rb'"(?:[^"\\]++|\\.)*+"|[\[\]{}:,]')
 _TAGS = {
     name: re.compile(r"<" + name + r"\s*>(.*?)</" + name + r"\s*>", re.DOTALL | re.IGNORECASE)
@@ -30,9 +30,13 @@ def _notification(agg, text, stamp):
         agg.setdefault("notifications", {})[agent] = [status, excerpt(values.get("result"), 1000), stamp]
 
 
+def _real_model(value):
+    return value if isinstance(value, str) and value and not value.startswith("<") else None
+
+
 def _assistant(agg, line, message, stamp):
     model = message.get("model")
-    track_model(agg, model)
+    track_model(agg, _real_model(model))
     if line.get("effort"):
         agg["effort"] = line["effort"]
     agg["stop"] = message.get("stop_reason")
@@ -234,7 +238,7 @@ def _run(ctx, result, path, stat, agg, live, by_path):
     status, detail = _status(ctx, stat, agg, session_live, notice)
     run = make_run(ctx, path, stat, agg, native, status, detail, parent_id=parent_id,
                    title=meta.get("description") or agg.get("title") or agg.get("agent_name", ""),
-                   model_fallback=meta.get("model"), ended=notice[2] if notice else None)
+                   model_fallback=_real_model(meta.get("model")), ended=notice[2] if notice else None)
     if parent:
         parent.children.append(run.id)
     append_run(ctx, result, run, agg)

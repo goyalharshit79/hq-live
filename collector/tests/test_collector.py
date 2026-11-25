@@ -113,6 +113,31 @@ def test_claude_link_dedupe_and_notification(config, status, expected):
     assert sub["report_excerpt"] == report[:1000]
 
 
+def test_claude_keeps_last_real_model_across_placeholder_messages(config):
+    human, call, answer, _ = records("claude.jsonl")
+    parent, child, parent_id, child_id = claude_paths(config, human)
+    child_line, = records("claude-subagent.jsonl")
+    metadata, = records("claude-subagent.meta.json")
+    stamp([human, call, answer, child_line], local_time())
+    call["message"]["model"] = "claude-haiku-demo"
+    answer["message"]["model"] = "claude-sonnet-demo"
+    child_line["message"]["model"] = "<placeholder>"
+    metadata["model"] = "<synthetic>"
+    jsonl(parent, [human, call, answer])
+    jsonl(child, [child_line])
+    write_json(child.with_suffix(".meta.json"), metadata)
+    collect_snapshot(config)
+
+    answer["message"]["model"] = "<synthetic>"
+    child_line["message"]["model"] = "<another-placeholder>"
+    jsonl(parent, [answer, child_line], mode="ab")
+    runs = by_id(collect_snapshot(config))
+    assert runs[parent_id]["model"] == "claude-sonnet-demo"
+    assert runs[parent_id]["models"] == ["claude-haiku-demo", "claude-sonnet-demo"]
+    assert runs[child_id]["model"] is None
+    assert runs[child_id]["models"] == []
+
+
 def test_claude_incremental_partial_and_truncation(config, monkeypatch):
     human, call, answer, _ = records("claude.jsonl")
     parent, _, pid, _ = claude_paths(config, human)
