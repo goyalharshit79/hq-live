@@ -7,7 +7,7 @@ from .util import atomic_json, iso_local, local_time, read_json
 
 
 def merge(config):
-    with publication_lock:
+    with publication_lock(config):
         now = local_time()
         local = read_json(config.data / "agents-A.json", {})
         worker = cached_snapshot(config)
@@ -39,12 +39,16 @@ def merge(config):
         a_state = local.get("machines", {}).get("A", {
             "online": False, "last_seen": None, "offline_since": None, "stale": False,
         })
+        heartbeats = dict(local.get("heartbeats", {}), **worker.get("heartbeats", {}))
+        if error := worker_state.get("error"):
+            heartbeat = heartbeats.get("A", {})
+            heartbeats["A"] = dict(heartbeat, errors=[*heartbeat.get("errors", []), error])
         result = {
             "schema": 1, "generated_at": iso_local(now.timestamp()),
             "machines": {"A": a_state, "B": worker_state},
             "running": running, "recent_finished": recent[:200],
             "totals": totals, "limits": limits,
-            "heartbeats": dict(local.get("heartbeats", {}), **worker.get("heartbeats", {})),
+            "heartbeats": heartbeats,
         }
         atomic_json(config.data / "agents.json", result)
         return result

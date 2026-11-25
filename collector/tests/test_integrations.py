@@ -4,9 +4,12 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +18,7 @@ from hqlive import merge, pull
 from hqlive.cli import collect, main
 from hqlive.sources import codex, jobs, opencode
 from hqlive.state import State, binary_open
-from hqlive.util import iso_local, local_time
+from hqlive.util import atomic_json, iso_local, local_time
 
 from test_collector import by_id, collect_snapshot, config, jsonl, records, stamp, write_json
 
@@ -215,6 +218,63 @@ def test_opencode_uses_readonly_incremental_messages_and_daily_usage(config, mon
             ((now - timedelta(days=1)).date().isoformat(), 4, 13), (now.date().isoformat(), 9, 18)]
 
 
+def make_opencode_db(db, now):
+    db.executescript("""
+        CREATE TABLE session(id TEXT PRIMARY KEY, time_created INTEGER, time_updated INTEGER);
+        CREATE TABLE message(id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER,
+                             time_updated INTEGER, data TEXT);
+        CREATE INDEX by_session ON message(session_id, time_created);
+    """)
+    old = now - 30 * 60 * 1000
+    db.executemany("INSERT INTO session VALUES (?, ?, ?)", [("old", old, old), ("active", now, now)])
+
+
+def insert_opencode_message(db, msg_id, session, created, used, error=None):
+    data = {"role": "assistant", "time": {"created": created, "completed": created},
+            "tokens": {"input": used}, "error": {"name": error}}
+    db.execute("INSERT INTO message VALUES (?, ?, ?, ?, ?)", (msg_id, session, created, created, json.dumps(data)))
+
+
+@pytest.mark.parametrize("index", [None, "time_created", "time_updated"])
+def test_opencode_finds_message_updates_without_session_updates(config, index):
+    now = int(local_time().timestamp() * 1000)
+    with sqlite3.connect(config.opencode_db) as db:
+        make_opencode_db(db, now)
+        if index:
+            db.execute(f"CREATE INDEX global_message_time ON message({index})")
+        insert_opencode_message(db, "changed", "old", now - 120_000, 4)
+        insert_opencode_message(db, "latest", "old", now - 60_000, 5)
+        insert_opencode_message(db, "advances-watermark", "active", now, 3)
+    assert by_id(collect_snapshot(config))["opencode:A:old"]["tokens"]["input"] == 9
+    with sqlite3.connect(config.opencode_db) as db:
+        db.execute("UPDATE message SET time_updated = ?, data = json_set(data, '$.tokens.input', 10) WHERE id = ?",
+                   (now + 1, "changed"))
+    assert by_id(collect_snapshot(config))["opencode:A:old"]["tokens"]["input"] == 15
+
+
+@pytest.mark.parametrize("touched", [False, True])
+def test_opencode_deleted_messages_do_not_keep_sessions_failed(config, touched):
+    now = int(local_time().timestamp() * 1000)
+    old = now - 30 * 60 * 1000
+    with sqlite3.connect(config.opencode_db) as db:
+        make_opencode_db(db, now)
+        insert_opencode_message(db, "survives", "old", old, 4)
+        insert_opencode_message(db, "deleted-first", "old", old + 1, 5, "EarlierError")
+        insert_opencode_message(db, "deleted-latest", "old", old + 2, 6, "LatestError")
+        insert_opencode_message(db, "advances-watermark", "active", now, 3)
+    initial = collect_snapshot(config)
+    assert by_id(initial)["opencode:A:old"]["status"] == "failed"
+    with sqlite3.connect(config.opencode_db) as db:
+        if touched:
+            db.execute("UPDATE session SET time_updated = ? WHERE id = 'old'", (now,))
+        db.execute("DELETE FROM message WHERE id LIKE 'deleted-%'")
+    for _ in range(2):
+        updated = collect_snapshot(config)
+        run = by_id(updated)["opencode:A:old"]
+        assert (run["status"], run["tokens"]["input"]) == ("done", 4)
+        assert updated["totals"] == initial["totals"]
+
+
 def test_jobs_status_and_mtime_cache(config, monkeypatch):
     now = local_time()
     started = (now - timedelta(minutes=3)).strftime("%Y-%m-%d %H:%M:%S")
@@ -304,7 +364,8 @@ def test_pull_offline_recovery_and_combined_totals(config, monkeypatch):
         assert args[:-1] == ["scp", "-B", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
                               "worker:D:/HQ/live/agents-B.json"]
         assert kwargs["timeout"] == 15 and kwargs["check"]
-        assert Path(args[-1]) == config.data / "pulled" / "agents-B.json.tmp"
+        staging = Path(args[-1])
+        assert staging.parent == config.data / "pulled" and staging.match("agents-B.json.*.tmp")
         outcome = outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
@@ -326,7 +387,8 @@ def test_pull_offline_recovery_and_combined_totals(config, monkeypatch):
     now += timedelta(minutes=2)
     stale = pull.pull(config)
     assert stale["stale"] and not stale["online"] and not stale["collector_ok"] and stale["offline_since"]
-    assert pull.pull(config)["offline_since"] == stale["offline_since"]
+    next_failure = pull.pull(config)
+    assert next_failure["offline_since"] == stale["offline_since"]
     published = config.data / "agents.json"
     replace_json = os.replace
 
@@ -335,7 +397,7 @@ def test_pull_offline_recovery_and_combined_totals(config, monkeypatch):
         previous = json.loads(target.read_bytes())
         pending = json.loads(source.read_bytes())
         assert previous["machines"]["B"]["online"]
-        assert pending["machines"]["B"] == stale
+        assert pending["machines"]["B"] == next_failure
         replace_json(source, target)
 
     with monkeypatch.context() as scoped:
@@ -348,8 +410,118 @@ def test_pull_offline_recovery_and_combined_totals(config, monkeypatch):
     recovered = pull.pull(config)
     assert recovered["online"] and not recovered["stale"] and recovered["offline_since"] is None
     assert merge.merge(config)["totals"] == merged["totals"]
-    assert not (config.data / "agents.json.tmp").exists()
-    assert not (config.data / "pulled" / "agents-B.json.tmp").exists()
+    assert not list(config.data.glob("agents.json.*.tmp"))
+    assert not list((config.data / "pulled").glob("agents-B.json.*.tmp"))
+
+
+@pytest.mark.parametrize("mutation", [
+    {"machine": "A"}, {"heartbeats": {"A": {}}}, {"heartbeats": []}, {"heartbeats": {"B": []}},
+    {"running": {}}, {"running": [None]}, {"running": [{"machine": "A"}]},
+    {"recent_finished": [1]}, {"totals": []}, {"limits": None}, {"usage_daily_recent": {}},
+])
+def test_pull_rejects_invalid_worker_snapshot(config, monkeypatch, mutation):
+    good = {"schema": 1, "heartbeats": {"B": {}}, "running": [], "recent_finished": [],
+            "usage_daily_recent": []}
+    snapshots = iter((good, dict(good, **mutation), good))
+
+    def scp(args, **kwargs):
+        write_json(Path(args[-1]), next(snapshots))
+
+    monkeypatch.setattr(pull.subprocess, "run", scp)
+    assert pull.pull(config)["online"]
+    cached = pull.snapshot_path(config).read_bytes()
+    failed = pull.pull(config)
+    assert failed["stale"] and not failed["online"]
+    assert pull.snapshot_path(config).read_bytes() == cached
+    assert merge.merge(config)["heartbeats"]["A"]["errors"] == ["pull: ValueError"]
+    assert pull.pull(config)["online"]
+    assert "A" not in merge.merge(config)["heartbeats"]
+
+
+def test_concurrent_pulls_use_independent_staging(config, monkeypatch):
+    barrier = Barrier(2)
+    paths = []
+
+    def scp(args, **kwargs):
+        staging = Path(args[-1])
+        paths.append(staging)
+        write_json(staging, {"schema": 1, "heartbeats": {"B": {}}, "running": [],
+                             "recent_finished": [], "usage_daily_recent": []})
+        barrier.wait(timeout=5)
+        assert paths[0] != paths[1]
+
+    monkeypatch.setattr(pull.subprocess, "run", scp)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert all(state["online"] for state in pool.map(pull.pull, (config, config)))
+    assert not any(path.exists() for path in paths)
+
+
+@pytest.mark.parametrize("operation", ["pull", "merge"])
+def test_publication_waits_for_other_process(config, operation):
+    script = """
+import sys
+from pathlib import Path
+from hqlive import merge, pull
+from hqlive.config import Config
+from hqlive.util import atomic_json
+
+def scp(args, **kwargs):
+    atomic_json(Path(args[-1]), {'schema': 1, 'heartbeats': {'B': {}}, 'running': [],
+                                'recent_finished': [], 'usage_daily_recent': []})
+    print('ready', flush=True)
+
+config = Config(Path(sys.argv[1]))
+if sys.argv[2] == 'pull':
+    pull.subprocess.run = scp
+    assert pull.pull(config)['online']
+else:
+    print('ready', flush=True)
+    merge.merge(config)
+"""
+    env = dict(os.environ, PYTHONPATH=str(Path(pull.__file__).resolve().parents[1]))
+    target = pull.snapshot_path(config) if operation == "pull" else config.data / "agents.json"
+    with pull.publication_lock(config):
+        child = subprocess.Popen([sys.executable, "-c", script, str(config.data), operation],
+                                 env=env, stdout=subprocess.PIPE, text=True)
+        try:
+            assert child.stdout.readline().strip() == "ready"
+            with pytest.raises(subprocess.TimeoutExpired):
+                child.wait(timeout=0.2)
+            assert not target.exists()
+        except BaseException:
+            child.kill()
+            child.communicate(timeout=5)
+            raise
+    with child:
+        try:
+            assert child.wait(timeout=10) == 0
+        finally:
+            if child.poll() is None:
+                child.kill()
+    assert target.exists()
+
+
+def test_atomic_json_uses_independent_staging_and_cleans_up(config, monkeypatch):
+    target = config.data / "agents.json"
+    paths = []
+    barrier = Barrier(2)
+
+    def reject(staging, destination):
+        assert destination == target
+        paths.append(staging)
+        barrier.wait(timeout=5)
+        assert paths[0] != paths[1]
+        assert json.loads(staging.read_bytes()) in (1, 2)
+        raise OSError("test replacement failure")
+
+    def write(value):
+        with pytest.raises(OSError, match="test replacement failure"):
+            atomic_json(target, value)
+
+    monkeypatch.setattr(os, "replace", reject)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(write, (1, 2)))
+    assert len(paths) == 2 and not any(path.exists() for path in paths)
 
 
 def test_worker_exports_only_today_and_yesterday(config):

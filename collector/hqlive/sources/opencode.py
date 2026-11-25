@@ -4,6 +4,7 @@ import re
 import sqlite3
 from collections import defaultdict
 from contextlib import closing
+from itertools import chain
 
 from ..models import TOKEN_FIELDS, UsageRow, tokens
 from ..source import SourceResult, make_run
@@ -12,6 +13,8 @@ from ..util import iso_local
 
 _JOB = re.compile(r"^([A-Za-z0-9_-]{1,64}) \| ")
 _OVERLAP_MS = 15 * 60 * 1000
+_RECENT_ROWIDS = 4096
+_CACHE_VERSION = 1
 _SESSION_FIELDS = ("id", "parent_id", "directory", "title", "model", "time_created", "time_updated")
 
 
@@ -46,6 +49,18 @@ def _index_on(db, table, column):
     return False
 
 
+def _by_ids(db, table, projection, ids):
+    ids = list(ids)
+    for start in range(0, len(ids), 500):
+        batch = ids[start:start + 500]
+        placeholders = ','.join('?' for _ in batch)
+        yield from db.execute(f"SELECT {projection} FROM {table} WHERE id IN ({placeholders})", batch)
+
+
+def _latest_id(cached):
+    return max(cached, key=lambda msg_id: (cached[msg_id]["created"], msg_id))
+
+
 def _harvest(db, previous, cutoff):
     fields = {row["name"] for row in db.execute("PRAGMA table_info(message)")}
     sessions, messages = "session", "message"
@@ -67,8 +82,6 @@ def _harvest(db, previous, cutoff):
     old_sessions = previous.get("sessions", {})
     watermark = previous.get("watermark", 0)
     lower = max(cutoff, watermark - _OVERLAP_MS)
-    # Some legacy DBs lack a global message update index. Filter the small
-    # session catalog first and use the message session index for each candidate.
     session_rows = db.execute(f"SELECT {projection} FROM {sessions} WHERE time_updated >= ?", (cutoff,))
     current = {}
     candidates = set()
@@ -77,8 +90,10 @@ def _harvest(db, previous, cutoff):
         key = session["id"]
         old = old_sessions.get(key, {})
         current[key] = dict(session, messages=dict(old.get("messages", {})),
+                            deleted_usage=dict(old.get("deleted_usage", {})),
                             tool_calls=old.get("tool_calls", 0))
-        if not old or session["time_updated"] >= lower:
+        if (not old or session["time_updated"] != old["time_updated"]
+                or session["time_updated"] >= lower or previous.get("version") != _CACHE_VERSION):
             candidates.add(key)
 
     def consume(rows):
@@ -95,9 +110,28 @@ def _harvest(db, previous, cutoff):
                     cached.pop(row["id"], None)
                 else:
                     cached[row["id"]] = item
+                    current[key]["deleted_usage"].pop(row["id"], None)
 
     if updated_index:
         consume(db.execute(f"SELECT {projection_msg} FROM {messages} WHERE {updated} >= ?", (lower,)))
+    else:
+        if _index_on(db, messages, "time_created"):
+            window, bound = "time_created >= ?", lower
+        else:
+            window, bound = f"rowid > (SELECT max(rowid) FROM {messages}) - ?", _RECENT_ROWIDS
+        consume(db.execute(f"SELECT {projection_msg} FROM {messages} WHERE {window} AND {updated} >= ?",
+                           (bound, lower)))
+
+    latest = {_latest_id(session["messages"]): key for key, session in current.items()
+              if key not in candidates and session["messages"]}
+    for row in _by_ids(db, messages, f"id, session_id, {updated} AS changed", latest):
+        key = latest.get(row["id"])
+        if key == row["session_id"]:
+            del latest[row["id"]]
+            if not updated_index and (row["changed"] or 0) >= lower:
+                candidates.add(key)
+    candidates.update(latest.values())
+
     for key in sorted(candidates):
         if not updated_index or key not in old_sessions:
             since = lower if key in old_sessions else cutoff
@@ -105,12 +139,21 @@ def _harvest(db, previous, cutoff):
                 SELECT {projection_msg} FROM {messages}
                 WHERE session_id = ? AND {updated} >= ?
             """, (key, since)))
-        if has_parts:
+    cached_ids = {msg_id: key for key in candidates for msg_id in current[key]["messages"]}
+    for row in _by_ids(db, messages, "id, session_id", cached_ids):
+        if cached_ids.get(row["id"]) == row["session_id"]:
+            del cached_ids[row["id"]]
+    for msg_id, key in cached_ids.items():
+        session = current[key]
+        session["deleted_usage"][msg_id] = session["messages"].pop(msg_id)
+
+    if has_parts:
+        for key in candidates:
             current[key]["tool_calls"] = db.execute("""
                 SELECT COUNT(*) FROM part
                 WHERE session_id = ? AND json_valid(data) AND json_extract(data, '$.type') = 'tool'
             """, (key,)).fetchone()[0]
-    return {"sessions": current, "watermark": watermark}
+    return {"sessions": current, "watermark": watermark, "version": _CACHE_VERSION}
 
 
 def _emit(ctx, path, stat, result, state, cutoff):
@@ -145,7 +188,7 @@ def _emit(ctx, path, stat, result, state, cutoff):
                        ended=iso_local(latest["completed"]) if latest.get("completed") else None)
         run.kind = "subagent" if parent else "session"
         daily = defaultdict(lambda: [tokens(), None])
-        for created, _, item in messages:
+        for _, _, item in messages:
             model_id = item["model"] or model or ""
             if model_id and model_id not in run.models:
                 run.models.append(model_id)
@@ -154,7 +197,11 @@ def _emit(ctx, path, stat, result, state, cutoff):
                 run.cost_source = "source"
             for field in TOKEN_FIELDS:
                 run.tokens[field] += item["tokens"][field]
+        all_usage = chain((item for _, _, item in messages), session["deleted_usage"].values())
+        for item in all_usage:
+            created = item["created"]
             if created >= cutoff:
+                model_id = item["model"] or model or ""
                 day = iso_local(created)[:10]
                 bucket = daily[day, model_id]
                 for field in TOKEN_FIELDS:
@@ -187,7 +234,7 @@ def collect(ctx):
     same_file = (prior.get("path") == str(path)
                  and prior["marks"][0]["inode_hint"] == marks[0]["inode_hint"])
     current = prior if same_file else {}
-    if current.get("marks") != marks:
+    if current.get("marks") != marks or current.get("version") != _CACHE_VERSION:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
@@ -197,10 +244,11 @@ def collect(ctx):
     retained = {}
     for key, session in sessions.items():
         if session["time_updated"] >= session_cutoff:
-            messages = session["messages"]
-            expired = [msg_id for msg_id, message in messages.items() if message["created"] < cutoff]
-            if expired:
-                session = dict(session, messages={k: v for k, v in messages.items() if v["created"] >= cutoff})
+            for field in ("messages", "deleted_usage"):
+                messages = session[field]
+                if any(item["created"] < cutoff for item in messages.values()):
+                    session = dict(session, **{field: {msg_id: item for msg_id, item in messages.items()
+                                                      if item["created"] >= cutoff}})
             retained[key] = session
     if retained != sessions:
         current = dict(current, sessions=retained)

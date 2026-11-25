@@ -214,6 +214,12 @@ error/abort/non-zero exit/dead process; otherwise **done**.
 - SQLite at `opencode_db`, open with `file:…?mode=ro` URI, `timeout=2`. Never write. Reuse the logic of
   `D:\Projects\oc-usage\oc_usage.py` (`import_call` lines 231–262, `harvest_source` 264–302) — copy the query shapes, not the module.
 - Incremental: watermark on `message.time_updated` (ms epoch) minus 15 min overlap, upsert by message id in state.
+- Without a global update index, filter the update timestamp within the indexed creation-time window, or within
+  the last 4,096 rowids if there is no global creation-time index. Also query new/recently updated sessions and
+  check cached latest assistant IDs by primary key. This avoids a full message-table scan; edits to older,
+  non-latest messages in untouched sessions outside those bounds may not be detected.
+- Reconcile cached IDs for touched sessions and verify the cached latest assistant ID for untouched sessions
+  when the database changes. Deleted messages no longer affect the run, but their observed daily usage is retained.
 - Run = row of `session` (id, `parent_id` → parent run, `directory` → cwd, `title` → title, `model` JSON `.id`,
   `time_created`, `time_updated`). Job link: title regex `^([A-Za-z0-9_-]{1,64}) \| ` → job name; set the job run as parent.
 - Tokens per assistant message `data`: `tokens.input`, `tokens.output`, `tokens.reasoning`, `tokens.cache.read`,
@@ -306,8 +312,11 @@ Subagent runs appear in `running`/`recent_finished` like any run (with `parent_i
 
 ### 2.9 Pull and merge (A) — `pull.py`, `merge.py`
 
-- Every 30 s: `scp -B -o BatchMode=yes -o ConnectTimeout=5 worker:D:/HQ/live/agents-B.json <data>\pulled\agents-B.json.tmp`,
-  hard timeout 15 s; on success validate JSON (`schema == 1`) and replace `pulled\agents-B.json`.
+- Every 30 s: `scp -B -o BatchMode=yes -o ConnectTimeout=5 worker:D:/HQ/live/agents-B.json` to a unique staging file in
+  `pulled\`, with a hard timeout of 15 s. Validate schema 1, worker identity, and the snapshot shape before replacing
+  `pulled\agents-B.json`. Failed validation preserves the last good cache and surfaces an error in A's merged heartbeat.
+- Use a shared OS-level lock at `state\publication.lock` for cache/state publication and merged snapshot writes.
+  Keep the network transfer outside the lock and stage atomic JSON writes under unique names.
 - Online = last pull succeeded. On first failure set `offline_since`; keep the last pulled data with `stale: true`.
   `collector_ok` = B's `heartbeats.B.last_pass` within 90 s of the pull time.
 - Merge = A runs ∪ B runs (ids are machine-prefixed), recompute totals from `usage.sqlite` after upserting B's runs

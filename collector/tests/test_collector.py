@@ -215,7 +215,7 @@ def test_snapshot_atomic_replacement(config, monkeypatch):
     replace = os.replace
 
     def observe(source, destination):
-        assert source == target.with_name("agents-A.json.tmp")
+        assert source.parent == target.parent and source.match("agents-A.json.*.tmp")
         assert destination == target
         assert json.loads(target.read_bytes()) == {"schema": 1, "old": True}
         assert json.loads(source.read_bytes()) == expected
@@ -224,7 +224,7 @@ def test_snapshot_atomic_replacement(config, monkeypatch):
     monkeypatch.setattr(os, "replace", observe)
     snapshot.write(config.data, "A", expected)
     assert json.loads(target.read_bytes()) == expected
-    assert not target.with_suffix(".json.tmp").exists()
+    assert not list(target.parent.glob("agents-A.json.*.tmp"))
 
 
 def test_projects_prices_and_limits(config):

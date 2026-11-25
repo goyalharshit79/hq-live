@@ -2,8 +2,10 @@ import ctypes
 import json
 import os
 import re
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 
 def local_time(value=None):
@@ -44,12 +46,22 @@ def read_json(path, default):
         return default
 
 
-def atomic_json(path: Path, value):
+@contextmanager
+def staging_path(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-        handle.write(json.dumps(value, ensure_ascii=True, separators=(",", ":")) + "\n")
-    os.replace(temporary, path)
+    with NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        yield temporary
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def atomic_json(path: Path, value):
+    with staging_path(path) as temporary:
+        with temporary.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(value, ensure_ascii=True, separators=(",", ":")) + "\n")
+        os.replace(temporary, path)
 
 
 def pid_alive(pid):

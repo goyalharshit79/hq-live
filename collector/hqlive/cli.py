@@ -85,7 +85,7 @@ def collect(config, state=None, logger=None):
         result["usage_daily_recent"] = recent
     heartbeat["pass_ms"] = round((perf_counter() - started) * 1000, 1)
     if config.machine == "A":
-        with pull.publication_lock:
+        with pull.publication_lock(config):
             snapshot.write(config.data, config.machine, result)
     else:
         snapshot.write(config.data, config.machine, result)

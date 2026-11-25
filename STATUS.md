@@ -1,10 +1,10 @@
 # HQ Live STATUS
 
 ## State
-Phase 2 collector, pull and merge, statusline, and task scripts are implemented on `feat/collector-core`.
+Phase 2 collector, pull and merge, statusline, and task scripts are implemented on `feat/collector-core`. The four collector review fixes are complete.
 
 ## Next
-- Review and commit the collector changes, then fill in `prices.json`.
+- Commit the collector changes after review, then fill in `prices.json`.
 - Verify live B collection and Task Scheduler registration during deployment.
 
 ## Due
@@ -17,4 +17,4 @@ Windows denied access to Claude Desktop history on A. The live scp attempt faile
 HQ Live replaces the Work HQ artifact dashboard in Phase 4. .NET 10, compact pill, 15 s collection, 30 s pull, and 14-day history.
 
 ## Last session
-2026-11-25. Collector and statusline tests passed (31). Final A pass times were 198.8 ms and 43.2 ms, including OpenCode. Pull persisted B offline and wrote the merged snapshot. All four PowerShell scripts passed syntax checks.
+2026-11-25. Fixed OpenCode message-only updates and deletion reconciliation, worker snapshot validation, and cross-process publication. All 51 collector/statusline tests passed. Live A `pass_ms`: 159.7 and 46.8; a 588.7 MB synthetic OpenCode DB took 17.0 to 17.9 ms per changed steady pass.
