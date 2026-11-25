@@ -17,6 +17,12 @@ _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECAS
 _COMPANION_PREFIX = "Codex Companion Task:"
 
 
+def _title(value, limit):
+    if not isinstance(value, str):
+        return ""
+    return excerpt(value.strip().removeprefix(_COMPANION_PREFIX).strip(), limit)
+
+
 def _usage(agg, payload, stamp):
     limits = payload.get("rate_limits") or {}
     windows = {}
@@ -102,7 +108,7 @@ def _parse(agg, raw):
 def _index(agg, raw):
     row = json_record(raw)
     if row.get("id") and row.get("thread_name"):
-        agg.setdefault("names", {})[row["id"]] = excerpt(row["thread_name"], 120)
+        agg.setdefault("names", {})[row["id"]] = _title(row["thread_name"], 120)
 
 
 def collect(ctx):
@@ -117,7 +123,8 @@ def collect(ctx):
     names = {}
     index = home / "session_index.jsonl"
     try:
-        parsed = ctx.state.scan(index, index.stat(), "codex-index", _index, binary_open)
+        parsed = ctx.state.scan(index, index.stat(), "codex-index", _index, binary_open,
+                                parser_version=1)
         names = parsed.get("names", {})
         result.extra["parse_errors"] = parsed["parse_errors"]
     except FileNotFoundError:
@@ -156,11 +163,9 @@ def collect(ctx):
                     detail = "idle"
             elif detail == "error":
                 status = "failed"
-            run = make_run(ctx, path, stat, agg, native, status, detail, title=names.get(native, ""),
+            title = names.get(native) or _title(agg.get("task"), 80) or excerpt(native, 120)
+            run = make_run(ctx, path, stat, agg, native, status, detail, title=title,
                            ended=agg.get("turn_ended") if not agg.get("open_turns") else None)
-            if native not in names and run.task_excerpt.startswith(_COMPANION_PREFIX):
-                run.title = (excerpt(run.task_excerpt.removeprefix(_COMPANION_PREFIX).strip(), 80)
-                             or excerpt(native, 120))
             append_run(ctx, result, run, agg)
             sample = agg.get("limits")
             if sample and (latest is None or local_time(sample["as_of"]) > local_time(latest["as_of"])):

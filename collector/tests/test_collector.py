@@ -243,6 +243,38 @@ def test_codex_cumulative_turns_and_excerpts(config, monkeypatch):
     assert run["report_excerpt"] == "z" * 1000
 
 
+def test_codex_strips_companion_prefix_from_index_and_first_message_titles(config):
+    meta, _, _, human, *_ = records("codex.jsonl")
+    thread = meta["payload"]["id"]
+    rid = f"codex:A:{thread}"
+    rollout = config.codex_home / "sessions" / "2026" / "01" / "02" / f"rollout-2000-{thread}.jsonl"
+    index = config.codex_home / "session_index.jsonl"
+    message = "  \tCodex Companion Task:  " + "m" * 90 + " \n"
+    human["payload"]["message"] = message
+    followup = deepcopy(human)
+    followup["payload"]["message"] = "Follow-up message"
+    stamp([meta, human, followup], local_time())
+    jsonl(rollout, [meta, human, followup])
+
+    run = by_id(collect_snapshot(config))[rid]
+    assert run["title"] == "m" * 80
+    assert run["task_excerpt"] == "Codex Companion Task: " + "m" * 90
+
+    jsonl(index, [{"id": thread, "thread_name": " \n Codex Companion Task: \t" + "i" * 125 + "  "}])
+    assert by_id(collect_snapshot(config))[rid]["title"] == "i" * 120
+
+    # An unchanged index from a previous collector version still gets reparsed.
+    state_path = config.data / "state" / "runs-A.json"
+    state = json.loads(state_path.read_bytes())
+    state["offsets"][str(index)].pop("parser_version")
+    state["runs"][str(index)]["names"][thread] = ("Codex Companion Task: " + "i" * 125)[:120]
+    write_json(state_path, state)
+    assert by_id(collect_snapshot(config))[rid]["title"] == "i" * 120
+
+    jsonl(index, [{"id": thread, "thread_name": " Codex Companion Task:  "}])
+    assert by_id(collect_snapshot(config))[rid]["title"] == "m" * 80
+
+
 def test_snapshot_atomic_replacement(config, monkeypatch):
     target = config.data / "agents-A.json"
     snapshot.write(config.data, "A", {"schema": 1, "old": True})

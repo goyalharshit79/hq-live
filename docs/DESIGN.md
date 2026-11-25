@@ -91,7 +91,56 @@ Layers, back to front (all in Composition where possible):
 - Tiles lift on hover (scale 1.01, shadow +4 px) — only when animations are on.
 - No motion at all when `UISettings.AnimationsEnabled == false` (breathing dot static, no lift, no pointer light).
 
-## 7. Acceptance (visual)
+## 7. Live canvas (sidebar page "Canvas", second item)
+
+A spatial, living view of agents. Minimal and calm, but clearly alive.
+
+**What is shown:** every run with status running or waiting, plus their whole parent/child trees (finished
+members dimmed to 40 % and faded out 30 min after they end). Toggle "Show finished (30 min)" in the canvas toolbar.
+Machines form two loose regions (A left, B right) with a faint caption "Laptop A" / "Laptop B"; nothing else on the
+background.
+
+**Nodes — form tells the tool at a glance (all neutral glass, no hue coding):**
+| Tool | Form | Idle "thinking" motion while running |
+|---|---|---|
+| Claude (session or subagent) | soft orb (circle) | outline gently morphs like a liquid blob (3 slow sine wobbles, ±3 %), inner light drifts |
+| Codex | rounded hexagon | inner facet lines rotate slowly (one turn / 12 s) |
+| OpenCode | rounded diamond | a small dot orbits inside the rim (one orbit / 4 s) |
+| run-on-worker job | capsule | a soft light sweep runs along it (every 2.4 s) |
+| orchestrator | hollow ring | 2–3 satellite dots orbit the ring |
+- Fill: glass material (Thin variant, specular highlight top-left). Model tier as density: opus/large models denser
+  fill, sonnet/mid models medium, haiku/small models lighter. Codex/OpenCode models map by price tier from prices.json.
+- Size by tokens: diameter = clamp(36, 36 + 22·log10(1 + tokens/10 000) · 4, 150) logical px (≈ sqrt-like growth);
+  Settings → canvas "Size by: tokens | elapsed time". Grows smoothly (300 ms) as tokens rise.
+- Status: running = thinking motion + a slow outer ripple ring every 3 s (alpha 0.18 → 0, scale 1 → 1.35);
+  waiting = no motion, sand rim and a gentle 4 s opacity pulse; failed = clay rim, still; done = still, dimmed.
+- Label under each node: title (1 line, ellipsis, max 180 px) and a caption "model · 2m 10s · 1.2M"; the elapsed
+  time ticks. Labels hide below zoom 0.6.
+
+**Edges (parent → child):** hairline smooth curves (cubic Bézier, black 0.18 / white 0.22). While the child runs,
+a small light pulse travels parent → child along the curve every 2 s ("work flowing"); when the child finishes, one
+pulse travels child → parent ("result returned"), then the edge settles.
+- **Edge node:** an 8 px glass dot at the curve midpoint (hit target 24 px). Click opens the sheet in "Handoff" mode:
+  From (parent title) → To (child title), launched at, finished at, duration, the brief the parent sent
+  (child.task_excerpt, ≤ 500 chars), the result returned (child.report_excerpt, ≤ 1000 chars), child model and tokens.
+  For job → OpenCode links the brief is the job command. Only data already in agents.json is shown.
+- Clicking a node opens the normal detail sheet (task, output, tokens, timing, tree, source).
+
+**Layout and interaction:**
+- Force-directed layout: parent–child springs (rest length 110 + radii), node repulsion, gentle pull of roots toward
+  their machine region, collision by radius. Positions persist per run id (in memory and in settings, last 200), so
+  refreshes never reshuffle the canvas; new nodes enter near their parent with a 300 ms scale-in.
+- The simulation runs only while settling (stops when kinetic energy < threshold) → idle CPU ≈ 0. All "thinking"
+  motions are Composition key-frame animations running in the compositor, not per-frame C#.
+- Pan (drag background / arrow keys), zoom (Ctrl + wheel / pinch / Ctrl +/−, 0.4–2.0), "Fit" button, double-click a
+  node to centre it. Hover: node lifts 2 % and its edges brighten.
+- Keyboard: Tab cycles nodes then edge nodes in tree order; Enter opens; Esc closes the sheet. Every node and edge node
+  has an AutomationProperties.Name ("Claude subagent, Verify SAM 3 environment, running, 2 minutes, 330k tokens").
+- Toolbar (Thin glass capsule, top-left of canvas): Fit · zoom − / + · Show finished · Size by.
+- Empty state: a single faint orb breathing in the centre with "Nothing running" under it.
+- Reduce motion (animations off): all motion stops; ripples and pulses hidden; status shown by rim colour only.
+
+## 8. Acceptance (visual)
 Screenshots in light and dark, over a busy and a plain wallpaper: desktop visibly blurred behind the window; edges
 of cards visibly refract the backdrop; rims catch light at the top-left; pointer light follows the cursor; text
 remains readable; with Transparency effects off everything is solid and still calm.
