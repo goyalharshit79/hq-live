@@ -1,4 +1,4 @@
-# HQ Live — STATUS
+﻿# HQ Live â€” STATUS
 
 ## State
 Feature-complete on branch `feat/v1` (not merged to main yet).
@@ -10,7 +10,7 @@ Feature-complete on branch `feat/v1` (not merged to main yet).
 
 ## Next
 - Ask Harshit: merge feat/v1 -> main; reboot test (collectors + app come back); turn on "Start with Windows" in Settings if wanted.
-- Polish nits: canvas "Show finished" checkbox uses system blue not slate accent; edges can cross a parent's label.
+- Canvas revision 2 shipped (tool glyph/tint, legend, capsule toolbar, calmer motion); dark glass outline fixed.
 - Not checked by eye: tray icon badge/tooltip/menu and compact pill (Do Not Disturb hid toast banners).
 
 ## Due
