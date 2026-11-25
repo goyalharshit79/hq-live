@@ -1,4 +1,4 @@
-﻿# HQ Live â€” STATUS
+﻿# HQ Live - STATUS
 
 ## State
 Feature-complete on branch `feat/v1` (not merged to main yet).
@@ -6,7 +6,7 @@ Feature-complete on branch `feat/v1` (not merged to main yet).
 - App installed to %LOCALAPPDATA%\Programs\HQLive with Start menu shortcut "HQ Live". Liquid-glass design + live Canvas.
 - Verified: subagent visible in 13 s and moves to finished; Codex tasks live; B offline shown within seconds and toast delivered; agent-finished toasts; 34 clean launches.
 - statusLine writes limits.json; brief skill + weekday task use E:\HQ and no longer publish the artifact.
-- Tests: collector 60 pytest, app 73 xUnit.
+- Tests: collector 60 pytest, app 94 xUnit.
 
 ## Next
 - Ask Harshit: merge feat/v1 -> main; reboot test (collectors + app come back); turn on "Start with Windows" in Settings if wanted.
