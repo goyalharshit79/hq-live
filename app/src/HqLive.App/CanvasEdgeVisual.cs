@@ -13,6 +13,7 @@ internal sealed class CanvasEdgeVisual : CanvasVisual
     private readonly ContainerVisual parent;
     private readonly ShapeVisual line;
     private readonly CompositionPathGeometry path;
+    private readonly CompositionSpriteShape edgeShape;
     private readonly CompositionColorBrush stroke;
     private readonly CompositionColorBrush dotRim;
     private readonly CompositionColorBrush dotFill;
@@ -24,6 +25,7 @@ internal sealed class CanvasEdgeVisual : CanvasVisual
     private bool dark;
     private bool? animating;
     private string? childStatus;
+    private bool flowing;
     private bool initialized;
 
     public Vector2 Midpoint { get; private set; }
@@ -33,10 +35,10 @@ internal sealed class CanvasEdgeVisual : CanvasVisual
         this.parent = parent;
         line = ShapeLayer(parent);
         path = Own(C.CreatePathGeometry());
-        var edge = AddShape(line, path);
+        edgeShape = AddShape(line, path);
         stroke = Own(C.CreateColorBrush());
-        edge.StrokeBrush = stroke;
-        edge.StrokeThickness = 1;
+        edgeShape.StrokeBrush = stroke;
+        edgeShape.StrokeThickness = 1;
         midpointLayer = ShapeLayer(parent);
         var midpoint = Ellipse(midpointLayer, new(4), new(7));
         dotRim = Own(C.CreateColorBrush());
@@ -104,13 +106,21 @@ internal sealed class CanvasEdgeVisual : CanvasVisual
         dotFill.Color = Color.FromArgb(VisualPreferences.Transparent ? (byte)218 : (byte)255, neutral, neutral, (byte)(neutral + 4));
 
         bool animate = VisualPreferences.Animate;
+        bool running = status == "running";
+        if (flowing != running)
+        {
+            flowing = running;
+            ApplyStroke();
+        }
         if (initialized && childStatus == status && animating == animate) return;
         bool returning = initialized && childStatus is "running" or "waiting" && status is not ("running" or "waiting");
         initialized = true;
         childStatus = status;
         animating = animate;
         StopPulse();
-        if (animate && (returning || status == "running")) StartPulse(returning);
+        StopDashes();
+        if (running) StartDashes(animate);
+        if (animate && returning) StartPulse();
     }
 
     public void Hover(bool value)
@@ -120,9 +130,34 @@ internal sealed class CanvasEdgeVisual : CanvasVisual
         ApplyStroke();
     }
 
-    private void ApplyStroke() => stroke.Color = dark
-        ? White(hovered ? (byte)118 : (byte)56)
-        : Color.FromArgb(hovered ? (byte)101 : (byte)46, 0, 0, 0);
+    // Hairline 0.18; a running child's edge is 0.35, and hovering brightens either.
+    private void ApplyStroke()
+    {
+        float alpha = (flowing ? .35f : .18f) + (hovered ? .25f : 0);
+        byte value = (byte)MathF.Round(alpha * 255);
+        stroke.Color = dark ? White(value) : Color.FromArgb(value, 0, 0, 0);
+    }
+
+    private void StopDashes()
+    {
+        edgeShape.StopAnimation("StrokeDashOffset");
+        edgeShape.StrokeDashOffset = 0;
+        edgeShape.StrokeDashArray.Clear();
+    }
+
+    private void StartDashes(bool animate)
+    {
+        edgeShape.StrokeDashArray.Add(4);
+        edgeShape.StrokeDashArray.Add(4);
+        if (!animate) return;
+        using var drift = C.CreateScalarKeyFrameAnimation();
+        using var linear = C.CreateLinearEasingFunction();
+        drift.Duration = TimeSpan.FromSeconds(4);
+        drift.IterationBehavior = AnimationIterationBehavior.Forever;
+        drift.InsertKeyFrame(0, 0, linear);
+        drift.InsertKeyFrame(1, 8, linear);
+        edgeShape.StartAnimation("StrokeDashOffset", drift);
+    }
 
     private void StopPulse()
     {
@@ -131,19 +166,18 @@ internal sealed class CanvasEdgeVisual : CanvasVisual
         pulse.Opacity = 0;
     }
 
-    private void StartPulse(bool returning)
+    // One soft pulse child -> parent when the child finishes.
+    private void StartPulse()
     {
         using var travel = C.CreateScalarKeyFrameAnimation();
         using var opacity = C.CreateScalarKeyFrameAnimation();
         using var linear = C.CreateLinearEasingFunction();
         travel.Duration = opacity.Duration = TimeSpan.FromSeconds(2);
-        travel.IterationBehavior = opacity.IterationBehavior =
-            returning ? AnimationIterationBehavior.Count : AnimationIterationBehavior.Forever;
-        travel.InsertKeyFrame(0, returning ? 1 : 0, linear);
-        travel.InsertKeyFrame(1, returning ? 0 : 1, linear);
+        travel.InsertKeyFrame(0, 1, linear);
+        travel.InsertKeyFrame(1, 0, linear);
         opacity.InsertKeyFrame(0, 0, linear);
-        opacity.InsertKeyFrame(.14f, .96f, linear);
-        opacity.InsertKeyFrame(.82f, .96f, linear);
+        opacity.InsertKeyFrame(.2f, .7f, linear);
+        opacity.InsertKeyFrame(.8f, .7f, linear);
         opacity.InsertKeyFrame(1, 0, linear);
         curve.StartAnimation("T", travel);
         pulse.StartAnimation("Opacity", opacity);

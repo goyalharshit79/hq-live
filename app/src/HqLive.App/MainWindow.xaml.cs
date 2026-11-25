@@ -33,6 +33,10 @@ internal sealed partial class MainWindow : Window
         this.model = model;
         InitializeComponent();
         Title = "HQ Live";
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState == WindowActivationState.Deactivated) Controls.VisualPreferences.NotifyDeactivated();
+        };
         ApplyTheme();
         SystemBackdrop = new LiveAcrylicBackdrop();
         BuildSidebar();

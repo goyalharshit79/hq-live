@@ -15,6 +15,8 @@ internal static class VisualPreferences
     public static bool Animate => system.AnimationsEnabled;
     public static bool Refract { get; private set; } = true;
     public static event Action? Changed;
+    public static event Action? Deactivated;
+    public static void NotifyDeactivated() => Deactivated?.Invoke();
 
     static VisualPreferences()
     {

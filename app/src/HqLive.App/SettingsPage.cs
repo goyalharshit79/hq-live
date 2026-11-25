@@ -105,6 +105,7 @@ internal sealed partial class MainWindow
                 {
                     PillX = current.PillX, PillY = current.PillY, MainWindow = current.MainWindow,
                     CanvasPositions = current.CanvasPositions, CanvasShowFinished = current.CanvasShowFinished,
+                    CanvasLegendCollapsed = current.CanvasLegendCollapsed,
                     NotifiedLimit60Reset = current.NotifiedLimit60Reset, NotifiedLimit85Reset = current.NotifiedLimit85Reset,
                     PauseNotifications = paused.IsOn != settings.PauseNotifications ? paused.IsOn : current.PauseNotifications
                 });

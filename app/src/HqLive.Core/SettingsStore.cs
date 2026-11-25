@@ -21,6 +21,7 @@ public sealed record AppSettings
     public bool Refraction { get; init; } = true;
     public CanvasSizeBy CanvasSizeBy { get; init; }
     public bool CanvasShowFinished { get; init; } = true;
+    public bool CanvasLegendCollapsed { get; init; }
     public IReadOnlyList<CanvasPosition>? CanvasPositions { get; init; }
     public bool StartWithWindows { get; init; }
     public bool NotifyFinished { get; init; } = true;

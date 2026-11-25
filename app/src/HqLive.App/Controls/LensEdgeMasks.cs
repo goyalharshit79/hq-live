@@ -15,7 +15,7 @@ internal static class LensEdgeMasks
     private const int MaxSide = 512;
     private static CompositionGraphicsDevice? sharedGraphics;
     private static Compositor? sharedCompositor;
-    private readonly record struct MaskKey(int Width, int Height, int Radius);
+    private readonly record struct MaskKey(int Width, int Height, int Radius, int Band);
     private static readonly LinkedList<(MaskKey Key, byte[] Pixels)> cache = new();
 
     // One graphics device per compositor, shared by every pane and never disposed per pane.
@@ -32,11 +32,11 @@ internal static class LensEdgeMasks
     }
 
     public static CompositionDrawingSurface Create(CompositionGraphicsDevice graphics, CanvasDevice device,
-        Vector2 size, float radius)
+        Vector2 size, float radius, float band = 14)
     {
         float scale = Math.Min(1, MaxSide / Math.Max(1, Math.Max(size.X, size.Y)));
         var key = new MaskKey(Math.Max(1, (int)Math.Ceiling(size.X * scale)), Math.Max(1, (int)Math.Ceiling(size.Y * scale)),
-            Math.Max(1, (int)Math.Round(radius * scale)));
+            Math.Max(1, (int)Math.Round(radius * scale)), (int)Math.Round(band));
         var match = cache.First;
         while (match is not null && match.Value.Key != key) match = match.Next;
         byte[] pixels;
@@ -81,7 +81,7 @@ internal static class LensEdgeMasks
             float distance = corner.Length() + Math.Min(Math.Max(q.X, q.Y), 0) - key.Radius;
             float inward = -distance;
             float coverage = Math.Clamp(inward + .5f, 0, 1);
-            float fade = Math.Clamp(1 - inward / (14 * scale), 0, 1);
+            float fade = Math.Clamp(1 - inward / (Math.Max(1f, key.Band * scale)), 0, 1);
             float top = 1 - (y + .5f) / key.Height;
             float alpha = coverage * fade * fade * (3 - 2 * fade) * (.82f + .18f * top);
             // A black premultiplied pixel with this alpha is all the mask brush needs.

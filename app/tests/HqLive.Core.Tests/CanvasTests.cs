@@ -232,4 +232,63 @@ public sealed class CanvasTests
         Assert.Equal(CanvasSizeBy.Elapsed, restored.CanvasSizeBy);
         Assert.Equal(positions, restored.CanvasPositions);
     }
+
+    [Theory]
+    [InlineData("claude-opus-5", "Opus")]
+    [InlineData("claude-sonnet-5-5", "Sonnet")]
+    [InlineData("claude-haiku-5", "Haiku")]
+    [InlineData("claude-fable-5", "Fable")]
+    [InlineData("gpt-6.2-sol", "GPT-6.2")]
+    [InlineData("GPT-5", "GPT-5")]
+    [InlineData("gemini-4-neon", "Gemini")]
+    [InlineData("mystery-model", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void ModelBadgeMapsModelIdsToShortNames(string? model, string? expected) =>
+        Assert.Equal(expected, CanvasIdentity.ModelBadge(model));
+
+    [Theory]
+    [InlineData(100, 100, 85)]
+    [InlineData(60, 100, 60)]
+    [InlineData(150, 40, 34)]
+    public void SubagentIsNeverLargerThanEightyFivePercentOfParent(float diameter, float parent, float expected) =>
+        Assert.Equal(expected, CanvasIdentity.SubagentDiameter(diameter, parent), 3);
+
+    [Theory]
+    [InlineData("claude", 63, false)]
+    [InlineData("claude", 64, true)]
+    [InlineData("codex", 100, true)]
+    [InlineData("job", 150, false)]
+    [InlineData("opencode", 100, false)]
+    [InlineData("opencode", 120, true)]
+    public void BadgeNeedsRoomUnderTheGlyph(string tool, float diameter, bool expected) =>
+        Assert.Equal(expected, CanvasIdentity.ShowsBadge(tool, diameter));
+
+    [Fact]
+    public void GlyphIsFortyPercentOfDiameterWithFourteenPixelFloor()
+    {
+        Assert.Equal(14, CanvasIdentity.GlyphSize(30));
+        Assert.Equal(40, CanvasIdentity.GlyphSize(100));
+        Assert.All(CanvasIdentity.Tools, tool =>
+        {
+            Assert.NotEmpty(CanvasIdentity.Glyph(tool));
+            Assert.NotEqual(CanvasIdentity.Tint(tool, false), CanvasIdentity.Tint(tool, true));
+        });
+        Assert.Equal(new CanvasRgb(0xC9, 0xA2, 0x7E), CanvasIdentity.Tint("claude", false));
+        Assert.Equal(new CanvasRgb(0x9A, 0x8A, 0xA1), CanvasIdentity.Tint("orchestrator", true));
+    }
+
+    [Fact]
+    public async Task LegendCollapsedStateRoundTrips()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"hqlive-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new SettingsStore(path);
+            Assert.False((await store.LoadAsync()).CanvasLegendCollapsed);
+            await store.SaveAsync(new AppSettings { CanvasLegendCollapsed = true });
+            Assert.True((await store.LoadAsync()).CanvasLegendCollapsed);
+        }
+        finally { File.Delete(path); }
+    }
 }

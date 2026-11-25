@@ -81,17 +81,6 @@ internal class CanvasVisual(Compositor compositor) : IDisposable
         target.StartAnimation("Scale", animation);
     }
 
-    protected void Rotate(Visual visual, double seconds)
-    {
-        using var animation = C.CreateScalarKeyFrameAnimation();
-        using var linear = C.CreateLinearEasingFunction();
-        animation.Duration = TimeSpan.FromSeconds(seconds);
-        animation.IterationBehavior = AnimationIterationBehavior.Forever;
-        animation.InsertKeyFrame(0, 0, linear);
-        animation.InsertKeyFrame(1, 360, linear);
-        visual.StartAnimation("RotationAngleInDegrees", animation);
-    }
-
     public virtual void Dispose()
     {
         for (int i = resources.Count - 1; i >= 0; i--) resources[i].Dispose();
@@ -134,25 +123,30 @@ internal sealed class CanvasNodeVisual : CanvasVisual
     private readonly ContainerVisual parent;
     private readonly ContainerVisual size;
     private readonly ContainerVisual lift;
-    private readonly ShapeVisual ripple;
-    private readonly ShapeVisual thinking;
+    private readonly ShapeVisual halo;
+    private readonly CompositionSpriteShape haloRing;
+    private readonly CompositionSpriteShape rimShape;
+    private readonly CompositionColorBrush haloBrush;
+    private readonly CompositionColorBrush fill;
     private readonly CompositionColorBrush tint;
-    private readonly CompositionColorBrush rim;
-    private readonly List<CompositionEllipseGeometry> wobble = [];
-    private readonly CompositionSpriteShape? sweep;
-    private readonly ShapeVisual? drifting;
+    private readonly CompositionColorGradientStop rimNear;
+    private readonly CompositionColorGradientStop rimFar;
     private readonly SpriteVisual? glass;
     private readonly string tool;
+    private readonly float rimPixels;
     private float diameter;
     private float hoverScale = 1;
     private (string?, bool, bool)? motionState;
 
     public ContainerVisual Root { get; }
 
-    public CanvasNodeVisual(ContainerVisual parent, string? tool, CompositionBrush? backdrop) : base(parent.Compositor)
+    public CanvasNodeVisual(ContainerVisual parent, string? tool, CompositionBrush? backdrop, bool subagent = false)
+        : base(parent.Compositor)
     {
         this.parent = parent;
         this.tool = tool ?? "";
+        bool ring = this.tool == "orchestrator";
+        rimPixels = ring ? 2 : subagent ? 1 : 1.5f;
         Root = Own(C.CreateContainerVisual());
         parent.Children.InsertAtTop(Root);
         size = Own(C.CreateContainerVisual());
@@ -163,16 +157,15 @@ internal sealed class CanvasNodeVisual : CanvasVisual
         lift.CenterPoint = size.CenterPoint;
         size.Children.InsertAtTop(lift);
 
-        ripple = ShapeLayer(lift);
-        ripple.CenterPoint = size.CenterPoint;
-        rim = Own(C.CreateColorBrush());
-        var wave = Ellipse(ripple, new(Radius + 3), Middle);
-        wave.StrokeBrush = rim;
-        wave.StrokeThickness = 1.4f;
-        ripple.Opacity = 0;
+        var (geometry, top, height) = CreateForm();
+        halo = ShapeLayer(lift);
+        halo.CenterPoint = size.CenterPoint;
+        halo.Opacity = 0;
+        haloRing = AddShape(halo, geometry);
+        haloBrush = Own(C.CreateColorBrush());
+        haloRing.StrokeBrush = haloBrush;
 
-        var geometry = CreateForm();
-        if (backdrop is not null && this.tool != "orchestrator")
+        if (backdrop is not null && !ring)
         {
             try
             {
@@ -189,118 +182,69 @@ internal sealed class CanvasNodeVisual : CanvasVisual
             }
         }
         var surface = ShapeLayer(lift);
-        var form = AddShape(surface, geometry);
+        fill = Own(C.CreateColorBrush());
         tint = Own(C.CreateColorBrush());
-        form.StrokeBrush = rim;
-        form.StrokeThickness = this.tool == "orchestrator" ? 2 : 1.5f;
-        if (this.tool != "orchestrator") form.FillBrush = tint;
-
-        var sheen = AddShape(surface, form.Geometry);
-        sheen.StrokeBrush = Gradient(new(62, 57), new(134, 143), White(205), White(18));
-        sheen.StrokeThickness = 1;
-        sheen.Scale = new(.94f);
-        sheen.CenterPoint = Middle;
-        if (this.tool != "orchestrator")
-            sheen.FillBrush = Gradient(new(72, 59), new(111, 126), White(95), White(0));
-
-        if (this.tool is "claude" or "")
+        if (!ring)
         {
-            for (int i = 0; i < 3; i++)
-            {
-                var contour = Ellipse(surface, new(48), Middle);
-                contour.StrokeBrush = Gradient(new(58, 58), new(141, 141), White((byte)(80 + i * 25)), White(8));
-                contour.StrokeThickness = .85f;
-                wobble.Add((CompositionEllipseGeometry)contour.Geometry);
-            }
-            drifting = ShapeLayer(lift);
-            var innerLight = Ellipse(drifting, new(16, 10), new(83, 78));
-            innerLight.FillBrush = Gradient(new(70, 65), new(95, 89), White(85), White(0));
+            AddShape(surface, geometry).FillBrush = fill;
+            AddShape(surface, geometry).FillBrush = tint;
+            // Soft specular: white fading out over the top 45 % of the form, nothing else.
+            AddShape(surface, geometry).FillBrush =
+                Gradient(new(Center, top), new(Center, top + height * .45f), White(89), White(0));
         }
-
-        thinking = ShapeLayer(lift);
-        thinking.CenterPoint = size.CenterPoint;
-        switch (this.tool)
-        {
-            case "codex":
-                using (var facets = new CanvasPathBuilder(CanvasDevice.GetSharedDevice()))
-                {
-                    facets.BeginFigure(new Vector2(77, 84));
-                    facets.AddLine(new Vector2(100, 70));
-                    facets.AddLine(new Vector2(124, 84));
-                    facets.AddLine(new Vector2(124, 112));
-                    facets.AddLine(new Vector2(100, 127));
-                    facets.AddLine(new Vector2(77, 112));
-                    facets.EndFigure(CanvasFigureLoop.Closed);
-                    foreach (var point in new Vector2[] { new(77, 84), new(124, 84), new(100, 127) })
-                    {
-                        facets.BeginFigure(Middle);
-                        facets.AddLine(point);
-                        facets.EndFigure(CanvasFigureLoop.Open);
-                    }
-                    using var path = CanvasGeometry.CreatePath(facets);
-                    var lines = AddShape(thinking, Own(C.CreatePathGeometry(new CompositionPath(path))));
-                    lines.StrokeBrush = Gradient(new(78, 80), new(125, 120), White(200), White(48));
-                    lines.StrokeThickness = 1.3f;
-                }
-                break;
-            case "opencode":
-                OrbitDot(30, 0, 3.2f);
-                break;
-            case "job":
-                sweep = Ellipse(thinking, new(10, 17), new(75, 100));
-                sweep.FillBrush = Gradient(new(64, 85), new(88, 110), White(175), White(0));
-                break;
-            case "orchestrator":
-                OrbitDot(43, 0, 3.4f);
-                OrbitDot(43, MathF.Tau / 3, 2.9f);
-                OrbitDot(43, 2 * MathF.Tau / 3, 2.5f);
-                break;
-        }
+        var rim = Own(C.CreateLinearGradientBrush());
+        rim.MappingMode = CompositionMappingMode.Absolute;
+        rim.StartPoint = new(60, 50);
+        rim.EndPoint = new(140, 150);
+        rimNear = Own(C.CreateColorGradientStop(0, Colors.Transparent));
+        rimFar = Own(C.CreateColorGradientStop(1, Colors.Transparent));
+        rim.ColorStops.Add(rimNear);
+        rim.ColorStops.Add(rimFar);
+        rimShape = AddShape(surface, geometry);
+        rimShape.StrokeBrush = rim;
     }
 
-    private CompositionGeometry CreateForm()
+    private (CompositionGeometry Geometry, float Top, float Height) CreateForm()
     {
         switch (tool)
         {
             case "codex":
+                var square = Own(C.CreateRoundedRectangleGeometry());
+                square.Offset = new(50, 50);
+                square.Size = new(100, 100);
+                square.CornerRadius = new(28);
+                return (square, 50, 100);
             case "opencode":
-                int sides = tool == "codex" ? 6 : 4;
-                var corners = Enumerable.Range(0, sides).Select(i =>
+                var corners = Enumerable.Range(0, 4).Select(i =>
                 {
-                    float angle = MathF.Tau * i / sides - MathF.PI / 2;
+                    float angle = MathF.Tau * i / 4 - MathF.PI / 2;
                     return Middle + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * Radius;
                 }).ToArray();
                 using (var builder = new CanvasPathBuilder(CanvasDevice.GetSharedDevice()))
                 {
-                    builder.BeginFigure(Vector2.Lerp(corners[0], corners[^1], .14f));
-                    for (int i = 0; i < sides; i++)
+                    builder.BeginFigure(Vector2.Lerp(corners[0], corners[^1], .18f));
+                    for (int i = 0; i < 4; i++)
                     {
-                        Vector2 corner = corners[i], next = corners[(i + 1) % sides];
-                        builder.AddQuadraticBezier(corner, Vector2.Lerp(corner, next, .14f));
-                        builder.AddLine(Vector2.Lerp(next, corner, .14f));
+                        Vector2 corner = corners[i], next = corners[(i + 1) % 4];
+                        builder.AddQuadraticBezier(corner, Vector2.Lerp(corner, next, .18f));
+                        builder.AddLine(Vector2.Lerp(next, corner, .18f));
                     }
                     builder.EndFigure(CanvasFigureLoop.Closed);
                     using var path = CanvasGeometry.CreatePath(builder);
-                    return Own(C.CreatePathGeometry(new CompositionPath(path)));
+                    return (Own(C.CreatePathGeometry(new CompositionPath(path))), 50, 100);
                 }
             case "job":
                 var capsule = Own(C.CreateRoundedRectangleGeometry());
                 capsule.Offset = new(50, 75);
                 capsule.Size = new(100, 50);
                 capsule.CornerRadius = new(25);
-                return capsule;
+                return (capsule, 75, 50);
             default:
                 var orb = Own(C.CreateEllipseGeometry());
                 orb.Center = Middle;
                 orb.Radius = new(Radius);
-                return orb;
+                return (orb, 50, 100);
         }
-    }
-
-    private void OrbitDot(float distance, float phase, float radius)
-    {
-        var dot = Ellipse(thinking, new(radius), Middle + new Vector2(MathF.Cos(phase), MathF.Sin(phase)) * distance);
-        dot.FillBrush = Own(C.CreateColorBrush(White(235)));
     }
 
     public void Position(Vector2 point) => Root.Offset = new(point, 0);
@@ -311,16 +255,20 @@ internal sealed class CanvasNodeVisual : CanvasVisual
         bool entering = diameter == 0;
         float previous = diameter / 100;
         diameter = value;
+        // Rims keep a constant pixel width however large the node grows.
+        rimShape.StrokeThickness = rimPixels * 100 / value;
+        haloRing.StrokeThickness = 3 * 100 / value;
         Scale(size, value / 100, .3, entering ? .01f : previous);
     }
 
     public void Hover(bool hovered)
     {
-        float scale = hovered && VisualPreferences.Animate ? 1.02f : 1;
+        float scale = hovered && VisualPreferences.Animate ? 1.03f : 1;
         if (hoverScale == scale && VisualPreferences.Animate) return;
         Scale(lift, scale, .12, hoverScale);
         hoverScale = scale;
     }
+
     public void Fade() => Scalar(Root, "Opacity", .25, false, Root.Opacity, 0);
 
     public void Update(string? status, CanvasTier tier, Color statusColor, bool dark)
@@ -328,39 +276,28 @@ internal sealed class CanvasNodeVisual : CanvasVisual
         bool motion = VisualPreferences.Animate;
         bool transparent = VisualPreferences.Transparent;
         if (glass is not null) glass.IsVisible = transparent;
+        var rgb = CanvasIdentity.Tint(tool, dark);
+        var hue = Color.FromArgb(255, rgb.R, rgb.G, rgb.B);
         byte neutral = dark ? (byte)32 : (byte)247;
         byte alpha = transparent ? (byte)(tier switch
         {
             CanvasTier.Dense => 222, CanvasTier.Medium => 171, _ => 122
         }) : (byte)255;
-        tint.Color = Color.FromArgb(alpha, neutral, (byte)(neutral + 1), (byte)(neutral + 3));
-        rim.Color = statusColor;
+        fill.Color = Color.FromArgb(alpha, neutral, (byte)(neutral + 1), (byte)(neutral + 3));
+        tint.Color = Color.FromArgb(dark ? (byte)72 : (byte)56, rgb.R, rgb.G, rgb.B);
+        haloBrush.Color = hue;
+        var rim = status is "waiting" or "failed" ? statusColor : hue;
+        rimNear.Color = Color.FromArgb(220, rim.R, rim.G, rim.B);
+        rimFar.Color = Color.FromArgb(95, rim.R, rim.G, rim.B);
         var next = (status, motion, transparent);
         if (motionState == next) return;
         motionState = next;
         Root.StopAnimation("Opacity");
         Root.Opacity = status is "running" or "waiting" ? 1 : status == "empty" ? .64f : .4f;
-        ripple.StopAnimation("Opacity");
-        ripple.StopAnimation("Scale");
-        ripple.Opacity = 0;
-        thinking.StopAnimation("RotationAngleInDegrees");
-        thinking.RotationAngleInDegrees = 0;
-        thinking.Opacity = 0;
-        if (sweep is not null)
-        {
-            sweep.StopAnimation("Offset.X");
-            sweep.Offset = Vector2.Zero;
-        }
-        if (drifting is not null)
-        {
-            drifting.StopAnimation("Offset.X");
-            drifting.Opacity = 0;
-        }
-        foreach (var contour in wobble)
-        {
-            contour.StopAnimation("Radius");
-            contour.Radius = new(48);
-        }
+        halo.StopAnimation("Opacity");
+        halo.StopAnimation("Scale");
+        halo.Opacity = 0;
+        halo.Scale = Vector3.One;
         if (!motion)
         {
             size.StopAnimation("Scale");
@@ -368,44 +305,19 @@ internal sealed class CanvasNodeVisual : CanvasVisual
             Hover(false);
             return;
         }
-        if (status == "waiting") Scalar(Root, "Opacity", 4, true, 1, .66f, 1);
         if (status == "empty") Scalar(Root, "Opacity", 4, true, .64f, .37f, .64f);
         if (status != "running") return;
 
-        Scalar(ripple, "Opacity", 3, true, .18f, 0);
-        using var scale = C.CreateVector3KeyFrameAnimation();
-        scale.Duration = TimeSpan.FromSeconds(3);
-        scale.IterationBehavior = AnimationIterationBehavior.Forever;
-        scale.InsertKeyFrame(0, Vector3.One);
-        scale.InsertKeyFrame(1, new(1.35f, 1.35f, 1));
-        ripple.StartAnimation("Scale", scale);
-
-        for (int i = 0; i < wobble.Count; i++)
-        {
-            using var wobbleAnimation = C.CreateVector2KeyFrameAnimation();
-            using var ease = C.CreateCubicBezierEasingFunction(new(.37f, 0), new(.63f, 1));
-            wobbleAnimation.Duration = TimeSpan.FromSeconds(5 + i * 1.4);
-            wobbleAnimation.IterationBehavior = AnimationIterationBehavior.Forever;
-            for (int k = 0; k <= 4; k++)
-            {
-                float phase = MathF.Tau * k / 4 + MathF.Tau * i / 3;
-                wobbleAnimation.InsertKeyFrame(k / 4f, new(49 + 1.5f * MathF.Sin(phase), 49 + 1.5f * MathF.Cos(phase)), ease);
-            }
-            wobble[i].StartAnimation("Radius", wobbleAnimation);
-        }
-        if (drifting is not null)
-        {
-            drifting.Opacity = 1;
-            Scalar(drifting, "Offset.X", 6, true, -7, 12, -7);
-        }
-        thinking.Opacity = 1;
-        if (tool is "codex" or "opencode" or "orchestrator")
-            Rotate(thinking, tool == "codex" ? 12 : tool == "opencode" ? 4 : 7);
-        if (sweep is not null)
-        {
-            Scalar(sweep, "Offset.X", 2.4, true, -10, 55);
-            Scalar(thinking, "Opacity", 2.4, true, 0, .78f, 0);
-        }
+        // The only continuous motion: one slow breathing halo in the tool tint.
+        Scalar(halo, "Opacity", 3.2, true, .25f, .05f, .25f);
+        using var breathe = C.CreateVector3KeyFrameAnimation();
+        using var ease = C.CreateCubicBezierEasingFunction(new(.37f, 0), new(.63f, 1));
+        breathe.Duration = TimeSpan.FromSeconds(3.2);
+        breathe.IterationBehavior = AnimationIterationBehavior.Forever;
+        breathe.InsertKeyFrame(0, Vector3.One, ease);
+        breathe.InsertKeyFrame(.5f, new(1.06f, 1.06f, 1), ease);
+        breathe.InsertKeyFrame(1, Vector3.One, ease);
+        halo.StartAnimation("Scale", breathe);
     }
 
     public override void Dispose()

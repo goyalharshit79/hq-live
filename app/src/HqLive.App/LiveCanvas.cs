@@ -6,6 +6,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
@@ -22,7 +23,8 @@ namespace HqLive.App;
 
 internal sealed class LiveCanvas : Grid
 {
-    private sealed record NodeView(CanvasNodeVisual Visual, Button Button, StackPanel Label, TextBlock Title, TextBlock Caption)
+    private sealed record NodeView(CanvasNodeVisual Visual, Button Button, Grid Label, Border Backplate,
+        TextBlock Title, TextBlock Caption, Grid Mark, TextBlock Glyph, Border Badge, TextBlock BadgeText)
     {
         public Run Run = null!;
         public float Diameter;
@@ -51,8 +53,19 @@ internal sealed class LiveCanvas : Grid
     private readonly TextBlock laptopB = Label("Laptop B", "Caption");
     private readonly TextBlock emptyLabel = Label("Nothing running", "BodyStrong");
     private readonly TextBlock error = Label("", "Caption");
-    private readonly ComboBox sizeBy;
-    private readonly CheckBox finished;
+    private readonly DropDownButton sizeButton;
+    private readonly MenuFlyout sizeMenu = new();
+    private readonly ToggleButton finished;
+    private readonly Border finishedDot;
+    private readonly Dictionary<string, Border> legendShapes = [];
+    private readonly StackPanel legendItems = new() { Orientation = Orientation.Horizontal, Spacing = 14 };
+    private readonly Border legendBody;
+    private readonly Button legendToggle;
+    private readonly TextBlock legendTitle;
+    private readonly FontIcon legendChevron;
+    private CanvasSizeBy sizeMode;
+    private bool sizeMenuOpen;
+    private bool legendCollapsed;
     private ContainerVisual? world;
     private ContainerVisual edgeLayer = null!;
     private ContainerVisual nodeLayer = null!;
@@ -83,32 +96,86 @@ internal sealed class LiveCanvas : Grid
         viewport.Children.Add(overlay);
         Children.Add(viewport);
 
-        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        toolbar.Children.Add(Action("Fit", "Fit canvas", () => { autoFit = true; Fit(); }));
-        toolbar.Children.Add(Action("−", "Zoom out", () => ZoomAt(zoom / 1.2f, Center)));
-        toolbar.Children.Add(Action("+", "Zoom in", () => ZoomAt(zoom * 1.2f, Center)));
-        finished = MainWindow.Name(new CheckBox { Content = "Show finished (30 min)",
-            IsChecked = model.Settings.CanvasShowFinished, MinWidth = 0, Padding = new Thickness(5, 0, 0, 0)
+        sizeMode = model.Settings.CanvasSizeBy;
+        legendCollapsed = model.Settings.CanvasLegendCollapsed;
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        toolbar.Children.Add(IconButton("\uE9A6", "Fit canvas", () => { autoFit = true; Fit(); }));
+        toolbar.Children.Add(IconButton("\uE71F", "Zoom out", () => ZoomAt(zoom / 1.2f, Center)));
+        toolbar.Children.Add(IconButton("\uE8A3", "Zoom in", () => ZoomAt(zoom * 1.2f, Center)));
+        toolbar.Children.Add(Divider());
+        finishedDot = new Border { Style = Res("CanvasToolbarDot") };
+        finished = MainWindow.Name(new ToggleButton
+        {
+            Style = Res("CanvasToolbarToggle"), IsChecked = model.Settings.CanvasShowFinished,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center,
+                Children = { new TextBlock { Text = "Finished", VerticalAlignment = VerticalAlignment.Center }, finishedDot }
+            }
         }, "Show finished (30 min)");
+        ToolTipService.SetToolTip(finished, "Show finished runs (last 30 min)");
+        finishedDot.Visibility = finished.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         toolbar.Children.Add(finished);
-        toolbar.Children.Add(new TextBlock { Text = "Size by", VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(5, 0, 0, 0) });
-        sizeBy = MainWindow.Name(new ComboBox { ItemsSource = new[] { "Tokens", "Elapsed" },
-            SelectedIndex = (int)model.Settings.CanvasSizeBy }, "Size by");
-        toolbar.Children.Add(sizeBy);
+        toolbar.Children.Add(Divider());
+        foreach (var (mode, text) in new[] { (CanvasSizeBy.Tokens, "Tokens"), (CanvasSizeBy.Elapsed, "Time") })
+        {
+            var item = new RadioMenuFlyoutItem { Text = text, GroupName = "CanvasSizeBy", IsChecked = mode == sizeMode };
+            item.Click += async (_, _) =>
+            {
+                sizeMode = mode;
+                UpdateSizeText();
+                await SaveOptions();
+            };
+            sizeMenu.Items.Add(item);
+        }
+        sizeMenu.Opened += (_, _) => sizeMenuOpen = true;
+        sizeMenu.Closed += (_, _) => sizeMenuOpen = false;
+        sizeButton = MainWindow.Name(new DropDownButton { Style = Res("CanvasToolbarDropDown"), Flyout = sizeMenu }, "Size by");
+        UpdateSizeText();
+        toolbar.Children.Add(sizeButton);
         int toolbarIndex = 0;
         foreach (var control in toolbar.Children.OfType<Control>()) control.TabIndex = toolbarIndex++;
         error.Visibility = Visibility.Collapsed;
+        error.Margin = new Thickness(18, 52, 12, 0);
+        error.VerticalAlignment = VerticalAlignment.Top;
+        error.HorizontalAlignment = HorizontalAlignment.Left;
         Children.Add(new GlassPane
         {
-            Content = new StackPanel { Children = { toolbar, error } }, Variant = GlassVariant.Thin,
-            Padding = new Thickness(7, 3, 7, 3), CornerRadius = new CornerRadius(22),
-            Margin = new Thickness(12, 4, 12, 0), HorizontalAlignment = HorizontalAlignment.Left,
+            Content = toolbar, Variant = GlassVariant.Thin, Height = 40,
+            Padding = new Thickness(4), CornerRadius = new CornerRadius(20),
+            Margin = new Thickness(12, 6, 12, 0), HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top
         });
-        finished.Checked += async (_, _) => await SaveOptions();
-        finished.Unchecked += async (_, _) => await SaveOptions();
-        sizeBy.SelectionChanged += async (_, _) => await SaveOptions();
+        Children.Add(error);
+        finished.Checked += async (_, _) => { finishedDot.Visibility = Visibility.Visible; await SaveOptions(); };
+        finished.Unchecked += async (_, _) => { finishedDot.Visibility = Visibility.Collapsed; await SaveOptions(); };
+
+        legendTitle = new TextBlock { Text = "Legend", VerticalAlignment = VerticalAlignment.Center };
+        legendChevron = new FontIcon { FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 12 };
+        legendToggle = MainWindow.Name(new Button
+        {
+            Style = Res("CanvasToolbarButton"), Width = double.NaN, Padding = new Thickness(10, 0, 10, 0),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
+                Children = { legendTitle, legendChevron }
+            }
+        }, "Legend");
+        legendToggle.Click += async (_, _) => await ToggleLegend();
+        foreach (string tool in CanvasIdentity.Tools) legendItems.Children.Add(LegendItem(tool));
+        legendBody = new Border { Child = legendItems, Padding = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        Children.Add(new GlassPane
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center,
+                Children = { legendBody, legendToggle }
+            },
+            Variant = GlassVariant.Thin, Height = 40, Padding = new Thickness(4), CornerRadius = new CornerRadius(20),
+            Margin = new Thickness(12, 0, 12, 12), HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Bottom
+        });
+        ApplyLegend();
 
         simulation = DispatcherQueue.CreateTimer();
         simulation.Interval = TimeSpan.FromSeconds(1d / 30);
@@ -156,11 +223,95 @@ internal sealed class LiveCanvas : Grid
         IsHitTestVisible = false
     };
 
-    private static Button Action(string text, string name, Action action)
+    private static Style Res(string key) => (Style)Application.Current.Resources[key];
+
+    private static Border Divider() => new() { Style = Res("CanvasToolbarDivider") };
+
+    private static FontIcon Icon(string glyph, double size) =>
+        new() { FontFamily = new FontFamily("Segoe Fluent Icons"), Glyph = glyph, FontSize = size };
+
+    private static Button IconButton(string glyph, string name, Action action)
     {
-        var button = MainWindow.Name(new Button { Content = text, CornerRadius = new CornerRadius(15) }, name);
+        var button = MainWindow.Name(new Button { Style = Res("CanvasToolbarButton"), Content = Icon(glyph, 14) }, name);
+        ToolTipService.SetToolTip(button, name);
         button.Click += (_, _) => action();
         return button;
+    }
+
+    private void UpdateSizeText() => sizeButton.Content = sizeMode == CanvasSizeBy.Elapsed ? "Size: Time" : "Size: Tokens";
+
+    private StackPanel LegendItem(string tool)
+    {
+        var shape = new Border { Width = 22, Height = 22, BorderThickness = new Thickness(tool == "orchestrator" ? 2 : 1) };
+        switch (tool)
+        {
+            case "codex": shape.CornerRadius = new CornerRadius(6); break;
+            case "opencode":
+                shape.Width = shape.Height = 16;
+                shape.CornerRadius = new CornerRadius(3);
+                shape.RenderTransformOrigin = new Point(.5, .5);
+                shape.RenderTransform = new RotateTransform { Angle = 45 };
+                break;
+            case "job": shape.Width = 30; shape.Height = 17; shape.CornerRadius = new CornerRadius(9); break;
+            default: shape.CornerRadius = new CornerRadius(11); break;
+        }
+        legendShapes[tool] = shape;
+        var mark = new Grid { Width = 30, Height = 22, VerticalAlignment = VerticalAlignment.Center };
+        mark.Children.Add(shape);
+        shape.HorizontalAlignment = HorizontalAlignment.Center;
+        shape.VerticalAlignment = VerticalAlignment.Center;
+        var glyph = new TextBlock
+        {
+            Text = CanvasIdentity.Glyph(tool), FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 11,
+            Style = Res("LiveBodyText"), Opacity = .85, IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
+        glyph.FontFamily = new FontFamily("Segoe Fluent Icons");
+        mark.Children.Add(glyph);
+        var name = new TextBlock { Text = CanvasIdentity.ToolName(tool), Style = Res("LiveCaptionText"), FontSize = 11,
+            VerticalAlignment = VerticalAlignment.Center };
+        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Children = { mark, name } };
+    }
+
+    private static SolidColorBrush Tint(string tool, bool dark, byte alpha)
+    {
+        var rgb = CanvasIdentity.Tint(tool, dark);
+        return new SolidColorBrush(Color.FromArgb(alpha, rgb.R, rgb.G, rgb.B));
+    }
+
+    private void UpdateLegend(bool dark)
+    {
+        foreach (var (tool, shape) in legendShapes)
+        {
+            shape.Background = tool == "orchestrator" ? null : Tint(tool, dark, dark ? (byte)72 : (byte)56);
+            shape.BorderBrush = Tint(tool, dark, 220);
+        }
+    }
+
+    private void ApplyLegend()
+    {
+        legendBody.Visibility = legendCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        legendTitle.Visibility = legendCollapsed ? Visibility.Visible : Visibility.Collapsed;
+        legendChevron.Glyph = legendCollapsed ? "\uE70E" : "\uE76B";
+        string tip = legendCollapsed ? "Show legend" : "Hide legend";
+        ToolTipService.SetToolTip(legendToggle, tip);
+        AutomationProperties.SetHelpText(legendToggle, tip);
+        UpdateLegend(ActualTheme == ElementTheme.Dark);
+    }
+
+    private async Task ToggleLegend()
+    {
+        legendCollapsed = !legendCollapsed;
+        ApplyLegend();
+        try
+        {
+            await model.UpdateSettingsAsync(settings => settings with { CanvasLegendCollapsed = legendCollapsed },
+                skipUnchanged: true);
+        }
+        catch (Exception ex) when (LiveViewModel.IsReadError(ex) || ex is OperationCanceledException)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+        }
     }
 
     private void Start()
@@ -194,6 +345,7 @@ internal sealed class LiveCanvas : Grid
         {
             overlay.Children.Remove(node.Button);
             overlay.Children.Remove(node.Label);
+            overlay.Children.Remove(node.Mark);
             node.Visual.Dispose();
         }
         foreach (var item in retiring) item.Visual.Dispose();
@@ -223,6 +375,7 @@ internal sealed class LiveCanvas : Grid
             .Select(item => new Link(item.ParentId!, item.Run.Id)).ToArray();
         var linkSet = liveLinks.ToHashSet();
         bool dark = ActualTheme == ElementTheme.Dark;
+        UpdateLegend(dark);
         foreach (var link in edges.Keys.Where(link => !linkSet.Contains(link)).ToArray())
         {
             var edge = edges[link];
@@ -248,6 +401,7 @@ internal sealed class LiveCanvas : Grid
             }
             overlay.Children.Remove(node.Button);
             overlay.Children.Remove(node.Label);
+            overlay.Children.Remove(node.Mark);
             nodes.Remove(id);
             if (expiring && !node.Run.IsActive && VisualPreferences.Animate)
             {
@@ -281,7 +435,7 @@ internal sealed class LiveCanvas : Grid
         }
         if (tree.Count == 0)
         {
-            empty ??= new CanvasNodeVisual(nodeLayer, "claude", backdrop?.Brush);
+            empty ??= new CanvasNodeVisual(nodeLayer, null, backdrop?.Brush);
             empty.SetDiameter(48);
             empty.Update("empty", CanvasTier.Light, StatusColor(null), dark);
         }
@@ -301,17 +455,43 @@ internal sealed class LiveCanvas : Grid
         string id = run.Id;
         var button = Target();
         var title = Label("", "BodyStrong");
+        title.FontSize = 13;
+        title.MaxWidth = 166;
         var caption = Label("", "Caption");
+        caption.FontSize = 11;
+        caption.MaxWidth = 166;
         Typography.SetNumeralAlignment(caption, FontNumeralAlignment.Tabular);
-        var label = new StackPanel
+        var backplate = new Border
+        {
+            Padding = new Thickness(6, 3, 6, 3), CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+            Child = new StackPanel { Children = { title, caption } }
+        };
+        var label = new Grid
         {
             Width = CanvasLabelBox.Width, Height = CanvasLabelBox.Height,
-            IsHitTestVisible = false, Children = { title, caption }
+            IsHitTestVisible = false, Children = { backplate }
         };
         Canvas.SetZIndex(label, 1);
+        var glyph = new TextBlock
+        {
+            Text = CanvasIdentity.Glyph(run.Tool), Style = Res("LiveBodyText"), Opacity = .85,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
+        glyph.FontFamily = new FontFamily("Segoe Fluent Icons");
+        var badgeText = new TextBlock { Style = Res("LiveCaptionText"), FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
+        var badge = new Border
+        {
+            Child = badgeText, CornerRadius = new CornerRadius(7), Padding = new Thickness(6, 0, 6, 0), Height = 14,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+            Visibility = Visibility.Collapsed
+        };
+        var mark = new Grid { IsHitTestVisible = false, Children = { glyph, badge } };
+        overlay.Children.Add(mark);
         overlay.Children.Add(label);
         overlay.Children.Add(button);
-        var view = new NodeView(new CanvasNodeVisual(nodeLayer, run.Tool, backdrop?.Brush), button, label, title, caption);
+        var view = new NodeView(new CanvasNodeVisual(nodeLayer, run.Tool, backdrop?.Brush, run.Kind == "subagent"),
+            button, label, backplate, title, caption, mark, glyph, badge, badgeText);
         button.GotFocus += (_, _) => KeepFocusVisible(button, layout.Position(id));
         button.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => pointerButton = button), true);
         button.PointerCanceled += (_, _) => { if (pointerButton == button) pointerButton = null; };
@@ -355,6 +535,7 @@ internal sealed class LiveCanvas : Grid
         {
             view.Hovered = hovered;
             view.Visual.Hover(hovered);
+            Emphasize(view);
             foreach (var (link, edge) in edges)
                 if (link.Parent == id || link.Child == id)
                     edge.Visual.Hover(nodes[link.Parent].Hovered || nodes[link.Child].Hovered);
@@ -403,8 +584,22 @@ internal sealed class LiveCanvas : Grid
         string? name = run.Model ?? run.Models.LastOrDefault();
         view.Visual.Update(run.Status, CanvasMath.ModelTier(run.Tool, name, model.CanvasPrices?.Models), StatusColor(run.Status), dark);
         view.Title.Text = run.DisplayTitle;
-        view.Label.Opacity = run.IsActive ? 1 : .4;
+        view.Backplate.Background = new SolidColorBrush(dark
+            ? Color.FromArgb(VisualPreferences.Transparent ? (byte)153 : (byte)235, 0x1E, 0x1F, 0x22)
+            : Color.FromArgb(VisualPreferences.Transparent ? (byte)153 : (byte)235, 0xF7, 0xF7, 0xF8));
+        view.Badge.Background = new SolidColorBrush(dark ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(120, 255, 255, 255));
+        view.BadgeText.Text = CanvasIdentity.ModelBadge(name) ?? "";
+        Emphasize(view);
         UpdateLabel(view);
+    }
+
+    // Inactive runs are dimmed; hovering a node brightens its label and glyph.
+    private static void Emphasize(NodeView view)
+    {
+        double opacity = view.Run.IsActive ? (view.Hovered ? 1 : .88) : (view.Hovered ? .62 : .4);
+        view.Label.Opacity = opacity;
+        view.Mark.Opacity = view.Run.IsActive ? 1 : .4;
+        view.Glyph.Opacity = view.Hovered ? 1 : .85;
     }
 
     private void UpdateLabel(NodeView view)
@@ -414,11 +609,7 @@ internal sealed class LiveCanvas : Grid
         string tokens = Formatters.Tokens(run.Tokens.Total);
         string caption = $"{run.Model ?? run.Models.LastOrDefault() ?? "—"} · {elapsed} · {tokens}";
         if (view.Caption.Text != caption) view.Caption.Text = caption;
-        string tool = run.Tool switch
-        {
-            "claude" => "Claude", "codex" => "Codex", "opencode" => "OpenCode",
-            "job" => "Worker job", "orchestrator" => "Orchestrator", _ => "Run"
-        };
+        string tool = run.Tool == "job" ? "Worker job" : CanvasIdentity.ToolName(run.Tool);
         if (run.Kind == "subagent") tool += " subagent";
         string name = $"{tool}, {run.DisplayTitle}, {run.Status}, {elapsed}, {tokens} tokens";
         if (AutomationProperties.GetName(view.Button) != name) AutomationProperties.SetName(view.Button, name);
@@ -439,12 +630,12 @@ internal sealed class LiveCanvas : Grid
         }
         foreach (var view in nodes.Values)
             if (view.Run.IsActive) UpdateLabel(view);
-        if (sizeBy.SelectedIndex == (int)CanvasSizeBy.Elapsed) UpdateDiameters();
+        if (sizeMode == CanvasSizeBy.Elapsed) UpdateDiameters();
     }
 
     private void UpdateDiameters()
     {
-        bool elapsed = sizeBy.SelectedIndex == (int)CanvasSizeBy.Elapsed;
+        bool elapsed = sizeMode == CanvasSizeBy.Elapsed;
         var inputs = new CanvasLayoutNode[tree.Count];
         for (int i = 0; i < tree.Count; i++)
         {
@@ -454,6 +645,8 @@ internal sealed class LiveCanvas : Grid
                 ? (long)(model.Now - start).TotalSeconds : run.DurationSeconds ??
                     (run.EndedAt is { } end && run.StartedAt is { } began ? (long)(end - began).TotalSeconds : 0);
             float diameter = (float)(elapsed ? CanvasMath.ElapsedDiameter(duration) : CanvasMath.TokenDiameter(run.Tokens.Total));
+            if (run.Kind == "subagent" && parent is not null && nodes.TryGetValue(parent, out var parentView) && parentView.Diameter > 0)
+                diameter = CanvasIdentity.SubagentDiameter(diameter, parentView.Diameter);
             view.Diameter = diameter;
             view.Visual.SetDiameter(diameter);
             // Quantization keeps the simulation asleep for small elapsed-time changes.
@@ -535,14 +728,14 @@ internal sealed class LiveCanvas : Grid
 
     private async Task SaveOptions()
     {
-        if (world is null || savingOptions || sizeBy.SelectedIndex < 0) return;
+        if (world is null || savingOptions) return;
         savingOptions = true;
-        finished.IsEnabled = sizeBy.IsEnabled = false;
+        finished.IsEnabled = sizeButton.IsEnabled = false;
         try
         {
             await model.UpdateSettingsAsync(settings => settings with
             {
-                CanvasShowFinished = finished.IsChecked == true, CanvasSizeBy = (CanvasSizeBy)sizeBy.SelectedIndex
+                CanvasShowFinished = finished.IsChecked == true, CanvasSizeBy = sizeMode
             }, skipUnchanged: true);
             error.Visibility = Visibility.Collapsed;
             Refresh();
@@ -552,12 +745,15 @@ internal sealed class LiveCanvas : Grid
             error.Text = ex.Message;
             error.Visibility = Visibility.Visible;
             finished.IsChecked = model.Settings.CanvasShowFinished;
-            sizeBy.SelectedIndex = (int)model.Settings.CanvasSizeBy;
+            sizeMode = model.Settings.CanvasSizeBy;
+            UpdateSizeText();
+            foreach (var item in sizeMenu.Items.OfType<RadioMenuFlyoutItem>())
+                item.IsChecked = item.Text == (sizeMode == CanvasSizeBy.Elapsed ? "Time" : "Tokens");
         }
         finally
         {
             savingOptions = false;
-            finished.IsEnabled = sizeBy.IsEnabled = true;
+            finished.IsEnabled = sizeButton.IsEnabled = true;
         }
     }
 
@@ -571,6 +767,12 @@ internal sealed class LiveCanvas : Grid
             Vector2 position = layout.Position(id);
             node.Visual.Position(position);
             PlaceElement(node.Button, position, node.Diameter);
+            PlaceElement(node.Mark, position, node.Diameter);
+            float glyph = CanvasIdentity.GlyphSize(node.Diameter);
+            node.Glyph.FontSize = glyph;
+            bool badge = node.BadgeText.Text.Length > 0 && CanvasIdentity.ShowsBadge(node.Run.Tool, node.Diameter);
+            node.Badge.Visibility = badge ? Visibility.Visible : Visibility.Collapsed;
+            node.Badge.Margin = new Thickness(0, node.Diameter / 2 + glyph / 2 + 1, 0, 0);
             // Include the small hover lift and the visible rim in label clearance.
             circles.Add((position, node.Diameter * .51f + 2));
         }
@@ -724,13 +926,13 @@ internal sealed class LiveCanvas : Grid
 
     private void OnCanvasKey(KeyRoutedEventArgs args)
     {
-        if (args.Handled || sizeBy.IsDropDownOpen) return;
+        if (args.Handled || sizeMenuOpen) return;
         var move = args.Key switch
         {
             VirtualKey.Left => new Vector2(-35, 0), VirtualKey.Right => new Vector2(35, 0),
             VirtualKey.Up => new Vector2(0, -35), VirtualKey.Down => new Vector2(0, 35), _ => Vector2.Zero
         };
-        if (move != Vector2.Zero && args.OriginalSource is not ComboBox)
+        if (move != Vector2.Zero && args.OriginalSource is not DropDownButton)
         {
             autoFit = false;
             pan += move;

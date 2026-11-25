@@ -59,12 +59,14 @@ public sealed class GlassPane : ContentControl
             if (attached) return;
             attached = true;
             VisualPreferences.Changed += UpdatePreferences;
+            VisualPreferences.Deactivated += Deactivate;
             Render();
         };
         Unloaded += (_, _) =>
         {
             attached = false;
             VisualPreferences.Changed -= UpdatePreferences;
+            VisualPreferences.Deactivated -= Deactivate;
             resize.Stop();
             hovered = false;
             Release();
@@ -79,6 +81,7 @@ public sealed class GlassPane : ContentControl
         ActualThemeChanged += (_, _) => Render();
         PointerEntered += (_, _) => SetHover(true);
         PointerExited += (_, _) => SetHover(false);
+        PointerCaptureLost += (_, _) => SetHover(false);
         AddHandler(PointerMovedEvent, new PointerEventHandler(FollowPointer), true);
     }
 
@@ -88,6 +91,12 @@ public sealed class GlassPane : ContentControl
         base.OnApplyTemplate();
         host = GetTemplateChild("GlassHost") as FrameworkElement;
         Render();
+    }
+
+    private void Deactivate()
+    {
+        hovered = false;
+        ResetLight();
     }
 
     private void UpdatePreferences()
@@ -100,6 +109,7 @@ public sealed class GlassPane : ContentControl
     {
         if (host is not null) ElementCompositionPreview.SetElementChildVisual(host, null);
         light = null;
+        lightOn = false;
         shadow = null;
         for (int index = resources.Count - 1; index >= 0; index--) resources[index].Dispose();
         resources.Clear();
@@ -130,11 +140,11 @@ public sealed class GlassPane : ContentControl
             material.Size = size;
             material.Clip = Own(compositor.CreateGeometricClip(Rounded()));
             bool transparent = VisualPreferences.Transparent;
-            var blur = transparent && !chip ? Backdrop(compositor) : null;
+            var blur = transparent && !chip && !Skip("blur") ? Backdrop(compositor) : null;
             if (blur is not null) AddMaterialLayer(blur);
             if (blur is not null && Refracts && VisualPreferences.Refract &&
-                size.X >= 120 && size.Y >= 40 && size.X <= 1400 && size.Y <= 1800 &&
-                LensEdge(compositor, size, radius) is { } edge)
+                size.X >= 120 && size.Y >= 40 && !(Variant == GlassVariant.Thin && size.Y < 48) && size.X <= 1400 && size.Y <= 1800 &&
+                LensEdge(compositor, size, radius, Variant == GlassVariant.Thin && size.Y < 48 ? 6 : 14) is { } edge)
                 AddMaterialLayer(edge);
             float tint = (dark, Variant) switch
             {
@@ -149,7 +159,7 @@ public sealed class GlassPane : ContentControl
                 ? Neutral(tint, 255) : solid)));
 
             // The shadow uses a rounded alpha mask and lives outside the clipped material.
-            if (!chip)
+            if (!chip && (Variant != GlassVariant.Thin || ForceThinShadow))
             {
                 var maskVisual = Own(compositor.CreateShapeVisual());
                 maskVisual.Size = size;
@@ -163,10 +173,11 @@ public sealed class GlassPane : ContentControl
                 shadowVisual.Size = size;
                 shadow = Own(compositor.CreateDropShadow());
                 shadow.Mask = Own(compositor.CreateSurfaceBrush(maskSurface));
-                shadow.BlurRadius = 36;
-                shadow.Offset = new Vector3(0, LiftOnHover && hovered && VisualPreferences.Animate ? 14 : 10, 0);
+                bool slim = size.Y < 64;
+                shadow.BlurRadius = slim ? 18 : 36;
+                shadow.Offset = new Vector3(0, LiftOnHover && hovered && VisualPreferences.Animate ? 14 : ShadowY(slim), 0);
                 shadow.Color = Microsoft.UI.Colors.Black;
-                shadow.Opacity = dark ? .38f : .10f;
+                shadow.Opacity = slim ? (dark ? .30f : .08f) : (dark ? .38f : .10f);
                 shadowVisual.Shadow = shadow;
                 // The shadow should fall around the glass, without darkening its translucent center.
                 var outsideShadow = Own(compositor.CreateContainerVisual());
@@ -175,7 +186,7 @@ public sealed class GlassPane : ContentControl
                 {
                     var device = CanvasDevice.GetSharedDevice();
                     using var outer = CanvasGeometry.CreateRectangle(device, -80, -80, size.X + 160, size.Y + 160);
-                    using var inner = CanvasGeometry.CreateRoundedRectangle(device, 0, 0, size.X, size.Y, radius, radius);
+                    using var inner = CanvasGeometry.CreateRoundedRectangle(device, -1.5f, -1.5f, size.X + 3, size.Y + 3, radius + 1.5f, radius + 1.5f);
                     var outside = Own(outer.CombineWith(inner, Matrix3x2.Identity, CanvasGeometryCombine.Exclude));
                     var geometry = Own(compositor.CreatePathGeometry(new CompositionPath(outside)));
                     outsideShadow.Clip = Own(compositor.CreateGeometricClip(geometry));
@@ -208,21 +219,26 @@ public sealed class GlassPane : ContentControl
             var reflection = Own(compositor.CreateSpriteShape(Rounded(1.5f)));
             reflection.StrokeThickness = 1;
             reflection.StrokeBrush = Gradient(new Vector2(0, .82f), Vector2.UnitY, 0, dark ? .08f : .20f);
-            optics.Shapes.Add(sheen);
-            optics.Shapes.Add(rim);
-            optics.Shapes.Add(reflection);
+            if (!Skip("sheen")) optics.Shapes.Add(sheen);
+            if (!Skip("rim")) optics.Shapes.Add(rim);
+            if (!Skip("refl")) optics.Shapes.Add(reflection);
             layer.Children.InsertAtTop(optics);
 
-            if (!chip && VisualPreferences.Transparent && VisualPreferences.Animate)
+            if (!chip && VisualPreferences.Transparent && VisualPreferences.Animate && !Skip("light"))
             {
                 light = Own(compositor.CreatePointLight());
                 light.CoordinateSpace = layer;
-                light.Offset = new Vector3(0, 0, 120);
+                light.Offset = new Vector3(-10000, -10000, 120);
                 light.Color = Microsoft.UI.Colors.White;
                 light.Intensity = 0;
                 light.ConstantAttenuation = 1;
                 light.LinearAttenuation = .014f;
                 light.Targets.Add(optics);
+                // Lit visuals go black without ambient light, which drew a dark outline around the rim.
+                var ambient = Own(compositor.CreateAmbientLight());
+                ambient.Color = Microsoft.UI.Colors.White;
+                ambient.Intensity = 1;
+                ambient.Targets.Add(optics);
             }
             ElementCompositionPreview.SetElementChildVisual(host, layer);
             SetFallback(Microsoft.UI.Colors.Transparent);
@@ -254,6 +270,13 @@ public sealed class GlassPane : ContentControl
         }
     }
 
+    private static readonly bool ForceThinShadow = Environment.GetEnvironmentVariable("HQ_THIN_SHADOW") == "1";
+
+    private static readonly string Off = Environment.GetEnvironmentVariable("HQ_GLASS_OFF") ?? "";
+    private static bool Skip(string name) => Off.Split(',').Contains(name);
+
+    private float ShadowY(bool slim) => slim ? 4 : 10;
+
     private CompositionEffectBrush? Backdrop(Compositor compositor)
     {
         if (!blurSupported) return null;
@@ -271,7 +294,7 @@ public sealed class GlassPane : ContentControl
         }
     }
 
-    private CompositionMaskBrush? LensEdge(Compositor compositor, Vector2 size, float radius)
+    private CompositionMaskBrush? LensEdge(Compositor compositor, Vector2 size, float radius, float band)
     {
         if (edgeEffect == EdgeEffect.Unavailable) return null;
         int first = resources.Count;
@@ -279,7 +302,7 @@ public sealed class GlassPane : ContentControl
         {
             var device = CanvasDevice.GetSharedDevice();
             var graphics = LensEdgeMasks.SharedGraphics(compositor, device);
-            var surface = Own(LensEdgeMasks.Create(graphics, device, size, radius));
+            var surface = Own(LensEdgeMasks.Create(graphics, device, size, radius, band));
             var mask = Own(compositor.CreateSurfaceBrush(surface));
             mask.Stretch = CompositionStretch.Fill;
 
@@ -291,8 +314,7 @@ public sealed class GlassPane : ContentControl
                 try
                 {
                     using var exposure = new ExposureEffect { Source = blur, Exposure = .20f };
-                    using var saturation = new SaturationEffect { Source = exposure, Saturation = 1.3f };
-                    using var factory = compositor.CreateEffectFactory(saturation);
+                    using var factory = compositor.CreateEffectFactory(exposure);
                     edge.Source = BindBackdrop(compositor, factory);
                 }
                 catch (Exception error) when (IsGraphicsError(error))
@@ -340,16 +362,38 @@ public sealed class GlassPane : ContentControl
 
     private void FollowPointer(object sender, PointerRoutedEventArgs args)
     {
-        if (light is null) return;
+        if (light is null || !hovered) return;
         var point = args.GetCurrentPoint(this).Position;
         light.Offset = new Vector3((float)point.X, (float)point.Y, 120);
-        light.Intensity = .16f;
+        if (!lightOn) FadeLight(.16f);
+    }
+
+    private bool lightOn;
+
+    private void FadeLight(float target)
+    {
+        if (light is null) return;
+        lightOn = target > 0;
+        light.StopAnimation("Intensity");
+        if (!VisualPreferences.Animate) { light.Intensity = target; return; }
+        using var animation = light.Compositor.CreateScalarKeyFrameAnimation();
+        animation.Duration = TimeSpan.FromMilliseconds(target > 0 ? 160 : 120);
+        animation.InsertKeyFrame(1, target);
+        light.StartAnimation("Intensity", animation);
+    }
+
+    internal void ResetLight()
+    {
+        if (light is null) return;
+        light.StopAnimation("Intensity");
+        light.Intensity = 0;
+        lightOn = false;
     }
 
     private void SetHover(bool over, bool immediate = false)
     {
         hovered = over;
-        if (!over && light is not null) light.Intensity = 0;
+        if (!over) FadeLight(0);
         if (!LiftOnHover) return;
         var visual = ElementCompositionPreview.GetElementVisual(this);
         var next = over && VisualPreferences.Animate;
@@ -358,13 +402,13 @@ public sealed class GlassPane : ContentControl
         if (VisualPreferences.Animate && !immediate)
         {
             AnimateTo(visual, "Scale", scale);
-            if (shadow is not null) AnimateTo(shadow, "Offset", new Vector3(0, next ? 14 : 10, 0));
+            if (shadow is not null) AnimateTo(shadow, "Offset", new Vector3(0, next ? 14 : ShadowY(ActualHeight < 64), 0));
         }
         else
         {
             visual.StopAnimation("Scale");
             visual.Scale = scale;
-            if (shadow is not null) shadow.Offset = new Vector3(0, next ? 14 : 10, 0);
+            if (shadow is not null) shadow.Offset = new Vector3(0, next ? 14 : ShadowY(ActualHeight < 64), 0);
         }
 
         static void AnimateTo(CompositionObject target, string property, Vector3 value)

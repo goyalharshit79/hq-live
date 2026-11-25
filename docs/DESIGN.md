@@ -140,6 +140,49 @@ pulse travels child → parent ("result returned"), then the edge settles.
 - Empty state: a single faint orb breathing in the centre with "Nothing running" under it.
 - Reduce motion (animations off): all motion stops; ripples and pulses hidden; status shown by rim colour only.
 
+### 7.1 Revision 2 (2026-11-25, after review) — overrides the node, toolbar and motion parts above
+
+Feedback: toolbar looks odd; agents can't be told apart at a glance; animations feel gimmicky.
+
+**Toolbar** — one Thin-glass capsule, height 40, every control 32 px tall and vertically centred, 4 px gaps, no
+checkbox, no system-blue anywhere:
+`[⤢ Fit] [−] [+]  |  [Finished ●]  |  [Size: Tokens ⌄]`
+- Fit/zoom: icon-only capsule buttons (Segoe Fluent E9A6 fit, E71F zoom out, E8A3 zoom in) with tooltips + names.
+- "Finished" is a capsule ToggleButton: off = transparent with secondary text; on = neutral fill (white 0.55 light /
+  white 0.14 dark) with primary text. A thin 1 px divider (alpha 0.10) separates groups.
+- "Size" is a capsule DropDownButton showing "Size: Tokens" / "Size: Time".
+- Accent (slate) only on keyboard focus rings. Override CheckBox/ToggleButton/ComboBox accent brushes app-wide to the
+  slate accent so no control ever shows system blue.
+
+**Node identity — readable at a glance, calm:**
+- Each node = crisp glass disc/shape with a **tool glyph centred inside** (Segoe Fluent, 40 % of the node's diameter,
+  min 14 px, primary text colour at 0.85): Claude E8BD, Codex E943, OpenCode E756, job E7C4, orchestrator E8B1.
+- **Muted tool tint** in the glass (desaturated, low-chroma; legible in both themes; never neon):
+  Claude warm sand `#C9A27E` / `#B08A68`, Codex slate `#7F93AD` / `#8FA3BD`, OpenCode sage `#8DA88F` / `#89A58C`,
+  job stone `#A39E95` / `#8F8A82`, orchestrator mauve-grey `#A08FA6` / `#9A8AA1`. Applied as the pane tint at
+  0.22 light / 0.28 dark over the glass, plus the rim gradient tinted with the same hue at low alpha.
+- Shapes stay but simpler and crisper: Claude circle, Codex rounded square (radius 28 % of size), OpenCode rounded
+  diamond, job capsule (2:1), orchestrator ring (outlined, 2 px). No morphing outlines.
+- **Model badge**: a tiny capsule under the glyph inside nodes ≥ 64 px ("Opus", "Sonnet", "Haiku", "GPT-6.2",
+  "Gemini"), caption 10 px, else omitted (the label below still shows the model).
+- **Session vs subagent**: root sessions get a 1.5 px solid rim; subagents a 1 px rim and are never larger than
+  85 % of their parent's diameter.
+- Specular highlight: a soft top gradient only (white 0.35 → 0 over the top 45 %), no white highlight blob.
+- **Legend**: bottom-left of the canvas, a single Thin-glass capsule listing the five shapes with glyph + name in
+  caption text; collapsible (remembers state).
+- Labels: title in Body Semibold 13, caption 11 secondary; a soft backplate (pane tint at 0.6, radius 6, padding
+  6×3) so lines never visually cut through text; edges are drawn beneath labels.
+
+**Motion — calmer, fewer things moving:**
+- Running: one slow "breathing" halo only — a ring in the tool tint, alpha 0.25 → 0.05 → 0.25 over 3.2 s, scale
+  1.00 → 1.06. No morph, no orbiting dots, no inner rotation, no light sweeps, no satellites, no ripples.
+- Waiting: static sand rim; halo off.
+- Edges: no continuous pulses. While a child runs, the edge is drawn at alpha 0.35 with a faint dash animation
+  (dash offset moving slowly, 1 cycle / 4 s); when idle/finished it is a solid hairline at 0.18. One single soft
+  pulse child → parent when a child finishes is kept.
+- Hover: node scale 1.03 and its edges/labels brighten; nothing else.
+- Animations off → no motion at all.
+
 ## 8. Acceptance (visual)
 Screenshots in light and dark, over a busy and a plain wallpaper: desktop visibly blurred behind the window; edges
 of cards visibly refract the backdrop; rims catch light at the top-left; pointer light follows the cursor; text
