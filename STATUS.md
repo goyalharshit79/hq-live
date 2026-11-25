@@ -2,25 +2,26 @@
 
 ## State
 Working end to end on branch `feat/v1` (not merged to main yet).
-- Collector runs unattended on A (task HQLive-Collector-A) and B (HQLive-Collector-B); A pulls B every 30 s and writes agents.json.
-- statusLine added to ~/.claude/settings.json (writes limits.json). prices.json filled (estimates).
-- WinUI 3 app (.NET 10, Windows App SDK 2.7) published to dist\HQLive; reviewed in light and dark.
-- Tests: Python suite 59 passing. Last app run recorded 21 xUnit tests passing.
+- Collectors run unattended on A and B (tasks HQLive-Collector-A/B); A pulls B every 30 s -> agents.json. Steady pass: A ~145 ms, B ~160 ms.
+- statusLine in ~/.claude/settings.json writes limits.json. prices.json filled (estimates).
+- App: liquid-glass redesign (docs/DESIGN.md) + live Canvas page (bubbles per agent, parent/child edges, handoff view).
+- Verified: subagent visible in 13 s and moves to finished; Codex tasks visible live; B online/merge; old idle sessions no longer "waiting".
+- brief skill + weekday task now use E:\HQ and no longer publish the claude.ai artifact.
+- Tests: collector 59 pytest, app 68 xUnit.
 
 ## Next
-- Codex rounds in flight: UI polish (cards row, detail pane grid, title bar buttons, settings rows) and B collector speed (steady pass ~650 ms on B, target < 200 ms).
-- Then: dummy Claude subagent + Codex task visible within 30 s; B offline test + toast; tray/pill/toast checks; reboot test (ask first).
-- Phase 4: run the app installer when ready, retire the artifact publish step in the brief skill, merge to main.
+- Codex round in flight: canvas overlap/edge trimming, startup crash (0xc000027b, intermittent) + crash log, ignore `<synthetic>` model.
+- Then: screenshots light/dark, commit, redeploy B, install app (scripts\install-app.ps1) + Start menu, B-offline toast test, tray/pill/toast check.
+- Ask Harshit: reboot test; merge feat/v1 -> main.
 
 ## Due
 None set.
 
 ## Blockers
-None. (Desktop-file "permission denied" only happens inside the Codex sandbox; the real collector reads it.)
+None. Claude limits only refresh while a CLI session renders the status line (desktop sessions don't).
 
 ## Decisions
-Replaces the Work HQ artifact dashboard. .NET 10 (8 is out of support). Compact pill yes. Collector 15 s, pull 30 s, 14-day history. Limits: statusLine + desktop file, newest per window.
+Replaces the Work HQ artifact dashboard. .NET 10. Compact pill yes. Collector 15 s, pull 30 s, 14-day history. Liquid-glass design with Win2D; refraction done as a masked lens-edge band (DisplacementMap unsupported by the compositor).
 
 ## Last session
-2026-11-25: cleaned Codex titles, added user-level app scripts, and wrote the README. Scripts passed parser checks.
-Codex agents must not update STATUS.md; history goes to docs/PROGRESS_ARCHIVE.md.
+2026-11-25: built, reviewed and redesigned; canvas added. History in docs/PROGRESS_ARCHIVE.md.

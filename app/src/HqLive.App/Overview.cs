@@ -33,7 +33,8 @@ internal sealed partial class MainWindow
         liveHeader.Children.Add(staleBadge);
         int running = model.RunningCount, waiting = model.WaitingCount;
         var headline = Text(running + waiting == 0
-            ? "Nothing running" : $"{running} running \u00B7 {waiting} waiting", "Title");
+            ? "Nothing running" : Join(running > 0 ? $"{running} running" : null,
+                waiting > 0 ? $"{waiting} waiting" : null), "Title");
         if (running > 0)
         {
             var tools = snapshot.Running.Where(run => run.Status == "running")

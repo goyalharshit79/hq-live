@@ -77,6 +77,8 @@ internal sealed partial class MainWindow
         var limit85 = Toggle("5-hour limit reaches 85%", settings.NotifyLimit85);
         var offline = Toggle("Laptop B went offline", settings.NotifyWorkerOffline);
         var paused = Toggle("Pause notifications", settings.PauseNotifications);
+        var canvasSize = Name(new ComboBox { ItemsSource = new[] { "Tokens", "Elapsed" },
+            SelectedIndex = (int)settings.CanvasSizeBy }, "Canvas size by");
         var settingsStatus = Text("", "Caption");
         var save = ActionButton("Save settings", () => { });
         save.Click += async (_, _) => await RunAction(save, settingsStatus, async () =>
@@ -90,6 +92,7 @@ internal sealed partial class MainWindow
                 RefreshIntervalSeconds = (int)interval.Value,
                 DataFolder = dataFolder, HubFolder = hubFolder, Theme = (AppTheme)Math.Max(0, theme.SelectedIndex),
                 ReduceTransparency = reduce.IsOn, Refraction = refract.IsOn,
+                CanvasSizeBy = (CanvasSizeBy)Math.Max(0, canvasSize.SelectedIndex),
                 StartWithWindows = start.IsOn, NotifyFinished = finished.IsOn, NotifyFailed = failed.IsOn,
                 NotifyLimit60 = limit60.IsOn, NotifyLimit85 = limit85.IsOn, NotifyWorkerOffline = offline.IsOn,
                 PauseNotifications = paused.IsOn
@@ -101,6 +104,7 @@ internal sealed partial class MainWindow
                 await model.UpdateSettingsAsync(current => candidate with
                 {
                     PillX = current.PillX, PillY = current.PillY, MainWindow = current.MainWindow,
+                    CanvasPositions = current.CanvasPositions, CanvasShowFinished = current.CanvasShowFinished,
                     NotifiedLimit60Reset = current.NotifiedLimit60Reset, NotifiedLimit85Reset = current.NotifiedLimit85Reset,
                     PauseNotifications = paused.IsOn != settings.PauseNotifications ? paused.IsOn : current.PauseNotifications
                 });
@@ -157,6 +161,7 @@ internal sealed partial class MainWindow
                 SettingsRow("Theme", "Choose a light or dark theme, or follow Windows.", theme),
                 SettingsRow("Reduce transparency", "Use solid window and card surfaces.", reduce),
                 SettingsRow("Refraction", "Bend the backdrop at glass edges where supported.", refract),
+                SettingsRow("Canvas size by", "Use total tokens or elapsed time for node diameter.", canvasSize),
                 SettingsRow("Refresh interval", "Seconds between automatic refreshes.", interval),
                 SettingsRow("Start with Windows", "Start HQ Live in the tray when you sign in.", start)),
             SettingsGroup("Folders",

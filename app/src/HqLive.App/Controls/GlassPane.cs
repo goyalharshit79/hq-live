@@ -278,7 +278,7 @@ public sealed class GlassPane : ContentControl
         try
         {
             var device = CanvasDevice.GetSharedDevice();
-            var graphics = Own(CanvasComposition.CreateCompositionGraphicsDevice(compositor, device));
+            var graphics = LensEdgeMasks.SharedGraphics(compositor, device);
             var surface = Own(LensEdgeMasks.Create(graphics, device, size, radius));
             var mask = Own(compositor.CreateSurfaceBrush(surface));
             mask.Stretch = CompositionStretch.Fill;

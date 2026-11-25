@@ -26,6 +26,8 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     private bool refreshing;
     private bool pending;
     private bool disposed;
+    public CanvasPrices? CanvasPrices { get; private set; }
+    public List<CanvasPosition> CanvasPositionHistory { get; } = [];
 
     [ObservableProperty] public partial AppSettings Settings { get; private set; }
     [ObservableProperty] public partial Snapshot? Snapshot { get; private set; }
@@ -68,6 +70,7 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
         try { Settings = await store.LoadAsync(lifetime.Token); }
         catch (Exception error) when (IsReadError(error)) { ReadError = error.Message; }
         if (disposed) return;
+        CanvasPositionHistory.AddRange((Settings.CanvasPositions ?? []).Take(200));
         if (dataOverride is not null) Settings = Settings with { DataFolder = dataOverride };
     }
 
@@ -108,7 +111,7 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     {
         foreach (var watcher in watchers) watcher.Dispose();
         watchers.Clear();
-        Watch(Settings.DataFolder, ["agents.json", "agents-A.json", "limits.json", "usage.sqlite", "usage.sqlite-wal"]);
+        Watch(Settings.DataFolder, ["agents.json", "agents-A.json", "limits.json", "prices.json", "usage.sqlite", "usage.sqlite-wal"]);
         Watch(Settings.HubFolder, ["dashboard-data.json", "office.json"]);
         refreshTimer.Stop();
         refreshTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(Settings.RefreshIntervalSeconds, 1, 3600));
@@ -181,6 +184,7 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
                     Snapshot = null;
 
                 Hub = frame.Hub;
+                CanvasPrices = frame.Prices;
                 HistoryTotals = frame.Totals;
                 ReadError = frame.SnapshotError ?? frame.HistoryError ?? frame.Hub.Errors.FirstOrDefault();
                 Refreshed?.Invoke();
@@ -213,11 +217,14 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     {
         var hubTask = hubReader.ReadAsync(settings.HubFolder, cancellation);
         Snapshot? snapshot = null;
+        CanvasPrices? prices = null;
         SnapshotTotals? totals = null;
         string? snapshotError = null;
         string? historyError = null;
         try { snapshot = await reader.ReadAsync(settings.DataFolder, cancellation); }
         catch (Exception error) when (IsReadError(error)) { snapshotError = $"Snapshot: {error.Message}"; }
+        try { prices = await LocalJson.ReadAsync<CanvasPrices>(Path.Combine(settings.DataFolder, "prices.json"), cancellation); }
+        catch (Exception error) when (IsReadError(error)) { /* The canvas falls back to model names. */ }
 
         try
         {
@@ -226,7 +233,7 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
         }
         catch (Exception error) when (IsReadError(error)) { historyError = $"History: {error.Message}"; }
 
-        return new(snapshot, await hubTask, totals, snapshotError, historyError);
+        return new(snapshot, await hubTask, totals, prices, snapshotError, historyError);
     }
 
     internal static bool IsReadError(Exception error) =>
@@ -242,7 +249,7 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
         foreach (var watcher in watchers) watcher.Dispose();
     }
 
-    private sealed record ReadFrame(Snapshot? Snapshot, HubData Hub, SnapshotTotals? Totals,
+    private sealed record ReadFrame(Snapshot? Snapshot, HubData Hub, SnapshotTotals? Totals, CanvasPrices? Prices,
         string? SnapshotError, string? HistoryError);
 }
 

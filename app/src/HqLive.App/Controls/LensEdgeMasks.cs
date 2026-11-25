@@ -11,13 +11,32 @@ internal static class LensEdgeMasks
 {
     // Retain pixels across page refreshes. Each pane owns and releases its GPU surface.
     private const int Capacity = 12;
+    // Masks are stretched over the pane, so a bounded bitmap keeps GPU and CPU memory flat on large panes.
+    private const int MaxSide = 512;
+    private static CompositionGraphicsDevice? sharedGraphics;
+    private static Compositor? sharedCompositor;
     private readonly record struct MaskKey(int Width, int Height, int Radius);
     private static readonly LinkedList<(MaskKey Key, byte[] Pixels)> cache = new();
+
+    // One graphics device per compositor, shared by every pane and never disposed per pane.
+    public static CompositionGraphicsDevice SharedGraphics(Compositor compositor, CanvasDevice device)
+    {
+        if (sharedGraphics is not null && ReferenceEquals(sharedCompositor, compositor))
+            return sharedGraphics;
+        var created = CanvasComposition.CreateCompositionGraphicsDevice(compositor, device);
+        // After a device loss, drop the cache so the next render builds a fresh device and surfaces.
+        created.RenderingDeviceReplaced += (_, _) => { if (ReferenceEquals(sharedGraphics, created)) sharedGraphics = null; };
+        sharedGraphics = created;
+        sharedCompositor = compositor;
+        return sharedGraphics;
+    }
 
     public static CompositionDrawingSurface Create(CompositionGraphicsDevice graphics, CanvasDevice device,
         Vector2 size, float radius)
     {
-        var key = new MaskKey((int)Math.Ceiling(size.X), (int)Math.Ceiling(size.Y), (int)Math.Round(radius));
+        float scale = Math.Min(1, MaxSide / Math.Max(1, Math.Max(size.X, size.Y)));
+        var key = new MaskKey(Math.Max(1, (int)Math.Ceiling(size.X * scale)), Math.Max(1, (int)Math.Ceiling(size.Y * scale)),
+            Math.Max(1, (int)Math.Round(radius * scale)));
         var match = cache.First;
         while (match is not null && match.Value.Key != key) match = match.Next;
         byte[] pixels;
@@ -26,7 +45,7 @@ internal static class LensEdgeMasks
             pixels = match.Value.Pixels;
             cache.Remove(match);
         }
-        else pixels = Generate(key);
+        else pixels = Generate(key, scale);
         cache.AddFirst((key, pixels));
         if (cache.Count > Capacity) cache.RemoveLast();
 
@@ -48,7 +67,7 @@ internal static class LensEdgeMasks
         }
     }
 
-    private static byte[] Generate(MaskKey key)
+    private static byte[] Generate(MaskKey key, float scale)
     {
         byte[] pixels = new byte[checked(key.Width * key.Height * 4)];
         var half = new Vector2(key.Width, key.Height) / 2;
@@ -62,7 +81,7 @@ internal static class LensEdgeMasks
             float distance = corner.Length() + Math.Min(Math.Max(q.X, q.Y), 0) - key.Radius;
             float inward = -distance;
             float coverage = Math.Clamp(inward + .5f, 0, 1);
-            float fade = Math.Clamp(1 - inward / 14, 0, 1);
+            float fade = Math.Clamp(1 - inward / (14 * scale), 0, 1);
             float top = 1 - (y + .5f) / key.Height;
             float alpha = coverage * fade * fade * (3 - 2 * fade) * (.82f + .18f * top);
             // A black premultiplied pixel with this alpha is all the mask brush needs.

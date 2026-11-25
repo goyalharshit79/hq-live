@@ -258,6 +258,30 @@ internal sealed partial class MainWindow
         }
     }
 
+    private void OpenHandoff(Run parent, Run child, UIElement origin)
+    {
+        var handoff = CanvasHandoff.FromRuns(parent, child, model.Now);
+        detailOrigin = origin;
+        detailVersion++;
+        detailRun = child;
+        DetailTitle.Text = "Handoff";
+        DetailBody.Children.Clear();
+        DetailScroll.ChangeView(null, 0, null, true);
+        var fields = KeyValueGrid();
+        AddField(fields, "From", Selectable(handoff.From));
+        AddField(fields, "To", Selectable(handoff.To));
+        AddField(fields, "Launched at", Selectable(FullTime(handoff.LaunchedAt)));
+        AddField(fields, "Finished at", Selectable(FullTime(handoff.FinishedAt)));
+        AddField(fields, "Duration", detailElapsed = Selectable(Formatters.Duration(handoff.DurationSeconds)));
+        if (!child.IsActive) detailElapsed = null;
+        AddField(fields, "Model", Selectable(handoff.Model));
+        AddField(fields, "Tokens", Selectable(handoff.Tokens.Total.ToString("N0")));
+        DetailBody.Children.Add(Card(fields));
+        DetailBody.Children.Add(Card(Stack(Text(handoff.BriefLabel, "Subtitle"), Selectable(handoff.Brief))));
+        DetailBody.Children.Add(Card(Stack(Text("Result returned", "Subtitle"), Selectable(handoff.Result))));
+        ShowDetail();
+    }
+
     private async void OpenDetail(Run run, UIElement? origin = null)
     {
         var latest = model.Snapshot?.Runs.FirstOrDefault(item => item.Id == run.Id);

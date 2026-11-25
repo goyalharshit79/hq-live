@@ -70,6 +70,7 @@ internal sealed partial class MainWindow : Window
         AppWindow.Show();
         RestoreMaximizedState();
         Activate();
+        CrashLog.Write("Window activated");
     }
 
     public void CloseForQuit()
@@ -109,6 +110,7 @@ internal sealed partial class MainWindow : Window
         CloseDetail();
         Page.Content = currentPage switch
         {
+            "Canvas" => new LiveCanvas(model, OpenDetail, OpenHandoff),
             "Agents" => BuildAgents(),
             "Projects" => BuildProjects(),
             "Today" => BuildToday(),
@@ -186,7 +188,7 @@ internal sealed partial class MainWindow : Window
 
     private static TextBlock Text(string? text, string style = "Body", bool mono = false)
     {
-        var block = new TextBlock { Text = text ?? "â€”", TextWrapping = TextWrapping.Wrap };
+        var block = new TextBlock { Text = text ?? "\u2014", TextWrapping = TextWrapping.Wrap };
         if (Application.Current.Resources.TryGetValue("Live" + style + "Text", out object resource))
             block.Style = (Style)resource;
         Typography.SetNumeralAlignment(block, FontNumeralAlignment.Tabular);

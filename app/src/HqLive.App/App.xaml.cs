@@ -24,10 +24,15 @@ public partial class App : Application
     private bool quitting;
     private int badge = -1;
 
-    public App() => InitializeComponent();
+    public App()
+    {
+        UnhandledException += (_, args) => CrashLog.Write("App.UnhandledException", args.Exception);
+        InitializeComponent();
+    }
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        CrashLog.Write("OnLaunched");
         string[] arguments = Environment.GetCommandLineArgs().Skip(1).ToArray();
         int dataIndex = Array.IndexOf(arguments, "--data");
         string? dataOverride = dataIndex >= 0 && dataIndex + 1 < arguments.Length
@@ -35,6 +40,7 @@ public partial class App : Application
         var dispatcher = DispatcherQueue.GetForCurrentThread();
         model = new LiveViewModel(dispatcher);
         await model.LoadSettingsAsync(dataOverride);
+        CrashLog.Write("Creating main window");
         main = new MainWindow(model);
         main.Closed += (_, _) =>
         {
@@ -44,6 +50,7 @@ public partial class App : Application
         if (!arguments.Contains("--minimized")) main.Open();
         CreateTray();
         if (tray?.IsCreated != true) main.Open();
+        CrashLog.Write("Window and tray initialized");
         model.Notification += ShowNotification;
         model.Refreshed += () =>
         {

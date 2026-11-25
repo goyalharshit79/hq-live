@@ -5,6 +5,11 @@ namespace HqLive.Core;
 public enum AppTheme { System, Light, Dark }
 
 public sealed record MainWindowPlacement(int X, int Y, int Width, int Height, bool Maximized);
+public sealed record CanvasPosition(string Id, float X, float Y)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public System.Numerics.Vector2 Point => new(X, Y);
+}
 
 public sealed record AppSettings
 {
@@ -14,6 +19,9 @@ public sealed record AppSettings
     public AppTheme Theme { get; init; }
     public bool ReduceTransparency { get; init; }
     public bool Refraction { get; init; } = true;
+    public CanvasSizeBy CanvasSizeBy { get; init; }
+    public bool CanvasShowFinished { get; init; } = true;
+    public IReadOnlyList<CanvasPosition>? CanvasPositions { get; init; }
     public bool StartWithWindows { get; init; }
     public bool NotifyFinished { get; init; } = true;
     public bool NotifyFailed { get; init; } = true;

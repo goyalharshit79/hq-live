@@ -34,6 +34,7 @@ internal sealed partial class MainWindow
         sidebar.RowDefinitions.Add(new() { Height = GridLength.Auto });
         sidebar.Children.Add(menu);
         menu.Children.Add(Item("Overview", "\uE80F"));
+        menu.Children.Add(Item("Canvas", "\uE8A9"));
         menu.Children.Add(Item("Agents", "\uE716"));
         menu.Children.Add(Item("Projects", "\uE8B7"));
         menu.Children.Add(Item("Today", "\uE787"));
@@ -57,7 +58,7 @@ internal sealed partial class MainWindow
             {
                 Height = 40, CornerRadius = new CornerRadius(20), Style = RowButtonStyle,
                 Padding = new Thickness(12, 0, 12, 0), Content = row
-            }, name);
+            }, name == "Canvas" ? "Live canvas" : name);
             ToolTipService.SetToolTip(button, name);
             button.Click += (_, _) => Navigate(name);
             button.KeyDown += (_, args) =>
