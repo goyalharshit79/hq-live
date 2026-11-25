@@ -128,9 +128,15 @@ public sealed class CoreTests
         using var folder = new TemporaryFolder();
         var store = new SettingsStore(folder.File("settings.json"));
         Assert.Equal(new AppSettings(), await store.LoadAsync());
+        await File.WriteAllTextAsync(store.Path, "{\"refresh_interval_seconds\":23}");
+        var old = await store.LoadAsync();
+        Assert.Equal(23, old.RefreshIntervalSeconds);
+        Assert.False(old.ReduceTransparency);
+        Assert.True(old.Refraction);
         var options = new AppSettings
         {
-            Theme = AppTheme.Dark, RefreshIntervalSeconds = 7, StartWithWindows = true,
+            Theme = AppTheme.Dark, ReduceTransparency = true, Refraction = false,
+            RefreshIntervalSeconds = 7, StartWithWindows = true,
             DataFolder = @"E:\Demo\worker", HubFolder = @"E:\Demo", NotifyFinished = false, NotifyFailed = false,
             NotifyLimit60 = false, NotifyLimit85 = false, NotifyWorkerOffline = false, PauseNotifications = true,
             PillX = -180, PillY = 175, NotifiedLimit85Reset = DateTimeOffset.UnixEpoch,

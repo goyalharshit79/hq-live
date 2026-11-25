@@ -1,65 +1,24 @@
-<Window x:Class="HqLive.App.MainWindow"
+﻿<Window x:Class="HqLive.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <Window.SystemBackdrop>
-    <MicaBackdrop Kind="BaseAlt"/>
-  </Window.SystemBackdrop>
   <Grid x:Name="Root" KeyboardAcceleratorPlacementMode="Hidden" Background="Transparent">
     <Grid.RowDefinitions>
-      <RowDefinition Height="44"/>
+      <RowDefinition Height="32"/>
       <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
-    <Grid x:Name="DragBar" Background="Transparent">
-      <StackPanel Orientation="Horizontal" Spacing="10" Margin="20,0,0,0" VerticalAlignment="Center">
-        <FontIcon FontFamily="Segoe Fluent Icons" Glyph="&#xE9D9;" FontSize="15"/>
-        <TextBlock Text="HQ Live" Style="{ThemeResource BodyStrongTextBlockStyle}"/>
-      </StackPanel>
+    <Grid x:Name="DragBar" Background="Transparent"/>
+    <Grid Grid.Row="1" x:Name="Workspace">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <ContentControl x:Name="SidebarHost" Margin="12,0,0,12" VerticalContentAlignment="Stretch"/>
+      <ContentControl x:Name="Page" Grid.Column="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
     </Grid>
-    <SplitView x:Name="DetailSplit" Grid.Row="1" PanePlacement="Right" DisplayMode="Overlay"
-               OpenPaneLength="460" PaneBackground="{ThemeResource CardGlass}">
-      <SplitView.Pane>
-        <Border x:Name="DetailEdge" BorderBrush="{ThemeResource EdgeBrush}" BorderThickness="1,1,0,0" CornerRadius="12,0,0,0">
-          <Border BorderBrush="{ThemeResource HighlightBrush}" BorderThickness="0,1,0,0">
-            <Grid RowSpacing="8">
-              <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-              </Grid.RowDefinitions>
-              <Grid Margin="20,14,14,0" ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="DetailTitle" Style="{ThemeResource SubtitleTextBlockStyle}"
-                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
-                           VerticalAlignment="Center"/>
-                <Button x:Name="DetailClose" Grid.Column="1" Width="36" Height="36" Padding="0"
-                        VerticalAlignment="Top" AutomationProperties.Name="Close details"
-                        ToolTipService.ToolTip="Close details">
-                  <FontIcon FontFamily="Segoe Fluent Icons" Glyph="&#xE711;" FontSize="14"/>
-                </Button>
-              </Grid>
-              <ScrollViewer x:Name="DetailScroll" Grid.Row="1" AutomationProperties.Name="Run details">
-                <StackPanel x:Name="DetailBody" Spacing="12" Padding="20,4,20,20"/>
-              </ScrollViewer>
-            </Grid>
-          </Border>
-        </Border>
-      </SplitView.Pane>
-      <NavigationView x:Name="Nav" PaneDisplayMode="LeftCompact" OpenPaneLength="160"
-                      IsPaneOpen="True" IsSettingsVisible="False" IsBackButtonVisible="Collapsed"
-                      AutomationProperties.Name="HQ Live navigation">
-        <NavigationView.MenuItems>
-          <NavigationViewItem Content="Overview" Tag="Overview" Icon="Home" AutomationProperties.Name="Overview"/>
-          <NavigationViewItem Content="Agents" Tag="Agents" Icon="ViewAll" AutomationProperties.Name="Agents"/>
-          <NavigationViewItem Content="Projects" Tag="Projects" Icon="Folder" AutomationProperties.Name="Projects"/>
-          <NavigationViewItem Content="Today" Tag="Today" Icon="Calendar" AutomationProperties.Name="Today"/>
-        </NavigationView.MenuItems>
-        <NavigationView.FooterMenuItems>
-          <NavigationViewItem x:Name="SettingsItem" Content="Settings" Tag="Settings" Icon="Setting" AutomationProperties.Name="Settings"/>
-        </NavigationView.FooterMenuItems>
-        <ContentControl x:Name="Page" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-      </NavigationView>
-    </SplitView>
+    <Grid x:Name="DetailOverlay" Grid.Row="1" Visibility="Collapsed" TabFocusNavigation="Cycle">
+      <Border x:Name="DetailDimmer" Background="#14000000"/>
+      <ContentControl x:Name="DetailHost" Margin="12" HorizontalAlignment="Right"
+                      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+    </Grid>
   </Grid>
 </Window>

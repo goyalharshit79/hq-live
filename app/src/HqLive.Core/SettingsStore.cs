@@ -12,6 +12,8 @@ public sealed record AppSettings
     public string DataFolder { get; init; } = @"E:\HQ\live";
     public string HubFolder { get; init; } = @"E:\HQ";
     public AppTheme Theme { get; init; }
+    public bool ReduceTransparency { get; init; }
+    public bool Refraction { get; init; } = true;
     public bool StartWithWindows { get; init; }
     public bool NotifyFinished { get; init; } = true;
     public bool NotifyFailed { get; init; } = true;

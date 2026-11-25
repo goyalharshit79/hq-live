@@ -251,13 +251,13 @@ internal sealed class RunRow(Run run, int depth) : ObservableObject
     private Brush? statusBrush;
     public Run Run { get; } = run;
     public string Title => Run.DisplayTitle;
-    public string Metadata => string.Join(" · ", new[] { Run.Project, Run.Model }
+    public string Metadata => string.Join(" · ", new[] { Run.Project, Run.Model, Run.Machine }
         .Where(value => !string.IsNullOrWhiteSpace(value)));
-    public string? Machine => Run.Machine;
-    public Visibility MachineVisibility => string.IsNullOrWhiteSpace(Machine) ? Visibility.Collapsed : Visibility.Visible;
-    public string AccessibleName => $"{Title}, {Run.Tool}, {Metadata}, {Machine}, {Run.Status}";
+    public string AccessibleName => $"{Title}, {Run.Tool}, {Metadata}, {Run.Status}";
     public string TokenCount => Formatters.Tokens(Run.Tokens.Total);
-    public Thickness Indent => new(Math.Min(depth, 5) * 16, 0, 0, 0);
+    public bool IsRunning => Run.Status == "running";
+    public Visibility TreeVisibility => depth > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Thickness Indent => new(Math.Clamp(depth, 1, 5) * 24 - 12, 0, 0, 0);
     public string Glyph => Run.Tool switch
     {
         "claude" => "\uE8BD",

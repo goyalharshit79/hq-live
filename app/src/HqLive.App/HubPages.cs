@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml.Media;
 using HqLive.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -19,15 +20,24 @@ internal sealed partial class MainWindow
         var body = Stack(Text("Projects", "Title"));
         if (model.Hub?.Dashboard is null) body.Children.Add(Text("Hub project data is unavailable.", "Caption"));
         if (usage is null) body.Children.Add(Text("Usage totals are unavailable.", "Caption"));
-        if (names.Length == 0) body.Children.Add(Text("No projects yet."));
-        long scale = Math.Max(1, week.Values.Concat(today.Values).Select(item => item.Total).DefaultIfEmpty().Max());
-        var cards = new ResponsiveCards(width => (Root.XamlRoot?.Size.Width ?? width) >= 1200 ? 2 : 1, 12);
+        if (names.Length == 0)
+            return Name(EmptyState("\uE8B7", "No projects yet", Secondary("Project data appears after the hub or collector updates."),
+                ActionButton("Open settings", () => Navigate("Settings"))), "Projects");
+        var cards = new ResponsiveCards(width => Math.Clamp((int)((width + 16) / 316), 1, 3), 16);
         foreach (string name in names)
         {
             var project = hub.GetValueOrDefault(name);
             var dayUsage = today.GetValueOrDefault(name);
             var weekUsage = week.GetValueOrDefault(name);
-            var card = Stack(Text(name, "Subtitle"));
+            var card = Stack(Text(name, "Subtitle"),
+                Text(usage is null ? "\u2014" : Formatters.Tokens(dayUsage?.Total ?? 0), "Number"),
+                Secondary($"Tokens today \u00b7 {Formatters.Tokens(weekUsage?.Total ?? 0)} in 7 days"));
+            var dayModels = dayUsage?.ByModel ?? new Dictionary<string, long>();
+            var weekModels = weekUsage?.ByModel ?? new Dictionary<string, long>();
+            var models = dayModels.Keys.Concat(weekModels.Keys).Distinct()
+                .OrderByDescending(key => weekModels.GetValueOrDefault(key))
+                .ThenByDescending(key => dayModels.GetValueOrDefault(key)).ToArray();
+            if (models.Length > 0) card.Children.Add(ModelBreakdown(models, dayModels, weekModels));
             if (Formatters.HasHubText(project?.Machine)) card.Children.Add(Secondary($"Laptop {project!.Machine}"));
             if (project?.Status is { } status)
             {
@@ -49,15 +59,7 @@ internal sealed partial class MainWindow
                     AddField(fields, label, value);
                 }
             }
-            card.Children.Add(UsageBar("Today", dayUsage));
-            card.Children.Add(UsageBar("Last 7 days", weekUsage));
-            var dayModels = dayUsage?.ByModel ?? new Dictionary<string, long>();
-            var weekModels = weekUsage?.ByModel ?? new Dictionary<string, long>();
-            foreach (string nameOfModel in dayModels.Keys.Concat(weekModels.Keys).Distinct().OrderByDescending(key => weekModels.GetValueOrDefault(key)))
-                card.Children.Add(Text($"{(nameOfModel.Length == 0 ? "Unknown model" : nameOfModel)} · " +
-                    $"Today {Formatters.Tokens(dayModels.GetValueOrDefault(nameOfModel))} · " +
-                    $"7 days {Formatters.Tokens(weekModels.GetValueOrDefault(nameOfModel))}", "Caption"));
-            cards.Children.Add(Card(card));
+            cards.Children.Add(Card(card, lift: true));
         }
         if (cards.Children.Count > 0) body.Children.Add(cards);
         return Scroll(body, "Projects");
@@ -66,22 +68,39 @@ internal sealed partial class MainWindow
             .GroupBy(item => item.Project, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
 
-        UIElement UsageBar(string period, ProjectUsage? use)
+        UIElement ModelBreakdown(string[] models, IReadOnlyDictionary<string, long> day, IReadOnlyDictionary<string, long> week)
         {
-            string summary = use is null && usage is null ? "—" : Formatters.Tokens(use?.Total ?? 0);
-            var bar = Name(new ProgressBar
+            var bar = Name(new Grid { Height = 6 }, "Seven-day token share by model");
+            var legend = Stack();
+            legend.Spacing = 3;
+            int segments = models.Count(key => week.GetValueOrDefault(key) > 0);
+            bool dark = Root.ActualTheme == ElementTheme.Dark;
+            for (int index = 0; index < models.Length; index++)
             {
-                Minimum = 0, Maximum = scale, Value = Math.Clamp(use?.Total ?? 0, 0, scale),
-                Foreground = Brush("SlateBrush"), Background = Brush("TrackBrush")
-            }, $"{period} tokens for project");
-            var amounts = Columns(Star, GridLength.Auto);
-            amounts.Children.Add(Secondary(period));
-            var value = Secondary(summary);
-            Grid.SetColumn(value, 1);
-            amounts.Children.Add(value);
-            var line = Stack(amounts, bar);
-            line.Spacing = 3;
-            return line;
+                string key = models[index];
+                byte shade = (byte)(48 + index * (dark ? 125 : 150) / Math.Max(1, models.Length - 1));
+                var brush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, shade, shade, shade));
+                long amount = week.GetValueOrDefault(key);
+                if (amount > 0)
+                {
+                    bool first = bar.Children.Count == 0;
+                    bool last = bar.Children.Count == segments - 1;
+                    var segment = new Border
+                    {
+                        Background = brush, CornerRadius = new CornerRadius(first ? 3 : 0, last ? 3 : 0, last ? 3 : 0, first ? 3 : 0)
+                    };
+                    Grid.SetColumn(segment, bar.ColumnDefinitions.Count);
+                    bar.ColumnDefinitions.Add(new() { Width = new GridLength(amount, GridUnitType.Star) });
+                    bar.Children.Add(segment);
+                }
+                var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                item.Children.Add(new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = brush });
+                item.Children.Add(Secondary($"{(key.Length == 0 ? "Unknown model" : key)} \u00b7 " +
+                    $"{Formatters.Tokens(day.GetValueOrDefault(key))} today \u00b7 {Formatters.Tokens(amount)} in 7 days"));
+                legend.Children.Add(item);
+            }
+            var capsule = new Border { CornerRadius = new CornerRadius(3), Background = Brush("TrackBrush"), Child = bar };
+            return Stack(capsule, legend);
         }
     }
 
@@ -111,6 +130,7 @@ internal sealed partial class MainWindow
             bool any = false;
             foreach (var item in items)
             {
+                if (any) content.Children.Add(Divider());
                 any = true;
                 var entry = Stack();
                 entry.Spacing = 2;
@@ -118,9 +138,10 @@ internal sealed partial class MainWindow
                 {
                     var link = Name(new HyperlinkButton
                     {
-                        Content = Text(item.Title ?? "Open item", "BodyStrong"),
+                        Content = LinkTitle(item.Title ?? "Open item"),
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
                         Padding = new Thickness(0, 3, 0, 3),
-                        HorizontalContentAlignment = HorizontalAlignment.Left
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch
                     }, $"Open {item.Title ?? title}");
                     ToolTipService.SetToolTip(link, uri.AbsoluteUri);
                     link.Click += (_, _) => OpenLink(item.Url);
@@ -138,6 +159,18 @@ internal sealed partial class MainWindow
             }
             if (!any) content.Children.Add(Text("No items."));
             body.Children.Add(Card(content));
+        }
+
+        UIElement LinkTitle(string title)
+        {
+            var row = Columns(Star, GridLength.Auto);
+            var label = Text(title, "BodyStrong");
+            label.Foreground = Brush(Root.ActualTheme == ElementTheme.Dark ? "SlateBrush" : "GlassCaptionBrush");
+            row.Children.Add(label);
+            var chevron = Glyph("\uE76C", 12);
+            Grid.SetColumn(chevron, 1);
+            row.Children.Add(chevron);
+            return row;
         }
     }
 

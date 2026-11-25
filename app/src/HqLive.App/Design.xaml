@@ -1,89 +1,149 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:glass="using:HqLive.App.Controls">
   <ResourceDictionary.ThemeDictionaries>
-      <ResourceDictionary x:Key="Light">
-        <Color x:Key="SystemAccentColor">#5B6B82</Color>
-        <Color x:Key="AppCardFallback">#F1F3F6</Color>
-        <Color x:Key="AppAcrylicTint">#E8ECF1</Color>
-        <Color x:Key="AppEdge">#8CFFFFFF</Color>
-        <Color x:Key="AppHighlight">#33FFFFFF</Color>
-        <Color x:Key="AppRunning">#7A9A7E</Color>
-        <Color x:Key="AppWaiting">#B8A074</Color>
-        <Color x:Key="AppFailed">#B0705E</Color>
-        <Color x:Key="AppDone">#8A8F98</Color>
-        <SolidColorBrush x:Key="SecondaryBrush" Color="#5D636E"/>
-        <SolidColorBrush x:Key="TrackBrush" Color="#1A5B6B82"/>
-        <SolidColorBrush x:Key="MachineBadgeBrush" Color="#145B6B82"/>
-        <Color x:Key="SystemAccentColorLight1">#5B6B82</Color>
-        <Color x:Key="SystemAccentColorLight2">#5B6B82</Color>
-        <Color x:Key="SystemAccentColorLight3">#5B6B82</Color>
-        <Color x:Key="SystemAccentColorDark1">#5B6B82</Color>
-        <Color x:Key="SystemAccentColorDark2">#5B6B82</Color>
-        <Color x:Key="SystemAccentColorDark3">#5B6B82</Color>
-        <SolidColorBrush x:Key="EdgeBrush" Color="{StaticResource AppEdge}" />
-        <SolidColorBrush x:Key="HighlightBrush" Color="{StaticResource AppHighlight}" />
-        <SolidColorBrush x:Key="RunningBrush" Color="{StaticResource AppRunning}" />
-        <SolidColorBrush x:Key="WaitingBrush" Color="{StaticResource AppWaiting}" />
-        <SolidColorBrush x:Key="FailedBrush" Color="{StaticResource AppFailed}" />
-        <SolidColorBrush x:Key="DoneBrush" Color="{StaticResource AppDone}" />
-        <SolidColorBrush x:Key="SlateBrush" Color="{StaticResource SystemAccentColor}" />
-        <AcrylicBrush x:Key="CardGlass" TintColor="{StaticResource AppAcrylicTint}" TintOpacity=".15"
-                      TintLuminosityOpacity=".6" FallbackColor="{StaticResource AppCardFallback}" />
-      </ResourceDictionary>
-      <ResourceDictionary x:Key="Dark">
-        <Color x:Key="SystemAccentColor">#8E9DB4</Color>
-        <Color x:Key="AppCardFallback">#262A31</Color>
-        <Color x:Key="AppAcrylicTint">#303640</Color>
-        <Color x:Key="AppEdge">#14FFFFFF</Color>
-        <Color x:Key="AppHighlight">#0DFFFFFF</Color>
-        <Color x:Key="AppRunning">#93B096</Color>
-        <Color x:Key="AppWaiting">#C9B48A</Color>
-        <Color x:Key="AppFailed">#C48976</Color>
-        <Color x:Key="AppDone">#7D828B</Color>
-        <SolidColorBrush x:Key="SecondaryBrush" Color="#B6BDCB"/>
-        <SolidColorBrush x:Key="TrackBrush" Color="#298E9DB4"/>
-        <SolidColorBrush x:Key="MachineBadgeBrush" Color="#298E9DB4"/>
-        <Color x:Key="SystemAccentColorLight1">#8E9DB4</Color>
-        <Color x:Key="SystemAccentColorLight2">#8E9DB4</Color>
-        <Color x:Key="SystemAccentColorLight3">#8E9DB4</Color>
-        <Color x:Key="SystemAccentColorDark1">#8E9DB4</Color>
-        <Color x:Key="SystemAccentColorDark2">#8E9DB4</Color>
-        <Color x:Key="SystemAccentColorDark3">#8E9DB4</Color>
-        <SolidColorBrush x:Key="EdgeBrush" Color="{StaticResource AppEdge}" />
-        <SolidColorBrush x:Key="HighlightBrush" Color="{StaticResource AppHighlight}" />
-        <SolidColorBrush x:Key="RunningBrush" Color="{StaticResource AppRunning}" />
-        <SolidColorBrush x:Key="WaitingBrush" Color="{StaticResource AppWaiting}" />
-        <SolidColorBrush x:Key="FailedBrush" Color="{StaticResource AppFailed}" />
-        <SolidColorBrush x:Key="DoneBrush" Color="{StaticResource AppDone}" />
-        <SolidColorBrush x:Key="SlateBrush" Color="{StaticResource SystemAccentColor}" />
-        <AcrylicBrush x:Key="CardGlass" TintColor="{StaticResource AppAcrylicTint}" TintOpacity=".25"
-                      TintLuminosityOpacity=".6" FallbackColor="{StaticResource AppCardFallback}" />
-      </ResourceDictionary>
+    <ResourceDictionary x:Key="Light">
+      <SolidColorBrush x:Key="PrimaryBrush" Color="#1D1D1F"/>
+      <SolidColorBrush x:Key="SecondaryBrush" Color="#6E6E73"/>
+      <SolidColorBrush x:Key="TertiaryBrush" Color="#8E8E93"/>
+      <SolidColorBrush x:Key="EdgeBrush" Color="#14000000"/>
+      <SolidColorBrush x:Key="TrackBrush" Color="#1A000000"/>
+      <SolidColorBrush x:Key="SurfaceBrush" Color="#F7F7F8"/>
+      <SolidColorBrush x:Key="SelectionBrush" Color="#8CFFFFFF"/>
+      <SolidColorBrush x:Key="HoverBrush" Color="#0A000000"/>
+      <SolidColorBrush x:Key="PressBrush" Color="#1A000000"/>
+      <SolidColorBrush x:Key="RunningBrush" Color="#6F9A78"/>
+      <SolidColorBrush x:Key="WaitingBrush" Color="#B49A6A"/>
+      <SolidColorBrush x:Key="FailedBrush" Color="#B26B5A"/>
+      <SolidColorBrush x:Key="DoneBrush" Color="#9A9AA0"/>
+      <SolidColorBrush x:Key="SlateBrush" Color="#5B6B82"/>
+      <SolidColorBrush x:Key="GlassCaptionBrush" Color="#404046"/>
+      <Color x:Key="SystemAccentColor">#5B6B82</Color>
+      <StaticResource x:Key="FocusVisualPrimaryBrush" ResourceKey="SlateBrush"/>
+      <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="HoverBrush"/>
+      <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="PressBrush"/>
+      <StaticResource x:Key="AccentFillColorDefaultBrush" ResourceKey="SlateBrush"/>
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="Dark">
+      <SolidColorBrush x:Key="PrimaryBrush" Color="#F5F5F7"/>
+      <SolidColorBrush x:Key="SecondaryBrush" Color="#A1A1A6"/>
+      <SolidColorBrush x:Key="TertiaryBrush" Color="#7C7C80"/>
+      <SolidColorBrush x:Key="EdgeBrush" Color="#14FFFFFF"/>
+      <SolidColorBrush x:Key="TrackBrush" Color="#1AFFFFFF"/>
+      <SolidColorBrush x:Key="SurfaceBrush" Color="#1E1F22"/>
+      <SolidColorBrush x:Key="SelectionBrush" Color="#1FFFFFFF"/>
+      <SolidColorBrush x:Key="HoverBrush" Color="#0FFFFFFF"/>
+      <SolidColorBrush x:Key="PressBrush" Color="#1AFFFFFF"/>
+      <SolidColorBrush x:Key="RunningBrush" Color="#8DB496"/>
+      <SolidColorBrush x:Key="WaitingBrush" Color="#CDB68C"/>
+      <SolidColorBrush x:Key="FailedBrush" Color="#C98A78"/>
+      <SolidColorBrush x:Key="DoneBrush" Color="#6E6E73"/>
+      <SolidColorBrush x:Key="SlateBrush" Color="#9AA8BE"/>
+      <SolidColorBrush x:Key="GlassCaptionBrush" Color="#BABAC0"/>
+      <Color x:Key="SystemAccentColor">#9AA8BE</Color>
+      <StaticResource x:Key="FocusVisualPrimaryBrush" ResourceKey="SlateBrush"/>
+      <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="HoverBrush"/>
+      <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="PressBrush"/>
+      <StaticResource x:Key="AccentFillColorDefaultBrush" ResourceKey="SlateBrush"/>
+    </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
-  <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
-  <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
+  <CornerRadius x:Key="ControlCornerRadius">12</CornerRadius>
+  <CornerRadius x:Key="OverlayCornerRadius">20</CornerRadius>
+  <Style x:Key="LiveBodyText" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="Segoe UI Variable Text"/>
+    <Setter Property="FontSize" Value="14"/>
+    <Setter Property="Foreground" Value="{ThemeResource PrimaryBrush}"/>
+    <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+  </Style>
+  <Style x:Key="LiveBodyStrongText" TargetType="TextBlock" BasedOn="{StaticResource LiveBodyText}">
+    <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+  <Style x:Key="LiveCaptionText" TargetType="TextBlock" BasedOn="{StaticResource LiveBodyText}">
+    <Setter Property="FontSize" Value="12"/>
+    <Setter Property="Foreground" Value="{ThemeResource GlassCaptionBrush}"/>
+  </Style>
+  <Style x:Key="LiveSubtitleText" TargetType="TextBlock" BasedOn="{StaticResource LiveBodyStrongText}">
+    <Setter Property="FontFamily" Value="Segoe UI Variable Display"/>
+    <Setter Property="FontSize" Value="20"/>
+  </Style>
+  <Style x:Key="LiveTitleText" TargetType="TextBlock" BasedOn="{StaticResource LiveSubtitleText}">
+    <Setter Property="FontSize" Value="34"/>
+    <Setter Property="CharacterSpacing" Value="-10"/>
+  </Style>
+  <Style x:Key="LiveNumberText" TargetType="TextBlock" BasedOn="{StaticResource LiveSubtitleText}">
+    <Setter Property="FontSize" Value="30"/>
+  </Style>
+  <ControlTemplate x:Key="GlassRowButtonTemplate" TargetType="Button">
+    <Grid Background="Transparent">
+      <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"/>
+      <Border x:Name="HoverLayer" Background="{ThemeResource HoverBrush}" CornerRadius="{TemplateBinding CornerRadius}"/>
+      <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                        Padding="{TemplateBinding Padding}"
+                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
+    </Grid>
+  </ControlTemplate>
+  <Style x:Key="GlassRowButton" TargetType="Button">
+    <Setter Property="Template" Value="{StaticResource GlassRowButtonTemplate}"/>
+    <Setter Property="UseSystemFocusVisuals" Value="True"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="CornerRadius" Value="12"/>
+    <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+  </Style>
+  <Style x:Key="GlassListItem" TargetType="ListViewItem">
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+  </Style>
+  <ControlTemplate x:Key="GlassPaneTemplate" TargetType="ContentControl">
+    <Grid Background="Transparent">
+      <Border x:Name="GlassHost" CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
+      <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                        Padding="{TemplateBinding Padding}"
+                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
+    </Grid>
+  </ControlTemplate>
+  <ControlTemplate x:Key="StatusDotTemplate" TargetType="ContentControl">
+    <Border Background="{TemplateBinding Background}" CornerRadius="4"/>
+  </ControlTemplate>
+  <Style x:Key="GlassFlyoutPresenter" TargetType="FlyoutPresenter">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Padding" Value="0"/>
+  </Style>
+  <ItemsPanelTemplate x:Key="HistoryItemsPanel">
+    <ItemsStackPanel AreStickyGroupHeadersEnabled="True"/>
+  </ItemsPanelTemplate>
+  <DataTemplate x:Key="HistoryDayHeader">
+    <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="12" Padding="16,8" Margin="4,0">
+      <TextBlock Text="{Binding Heading}" Style="{StaticResource LiveBodyStrongText}"/>
+    </Border>
+  </DataTemplate>
   <DataTemplate x:Key="RunRowTemplate">
-    <Grid MinHeight="44" ColumnSpacing="9" Margin="2,4" AutomationProperties.Name="{Binding AccessibleName}">
+    <Grid MinHeight="50" ColumnSpacing="10" Padding="16,4" AutomationProperties.Name="{Binding AccessibleName}">
       <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="Auto"/>
-        <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
-      <Ellipse Width="8" Height="8" Fill="{Binding StatusBrush}" Margin="{Binding Indent}" VerticalAlignment="Center"/>
-      <FontIcon Grid.Column="1" FontFamily="Segoe Fluent Icons" FontSize="14" Glyph="{Binding Glyph}"/>
-      <StackPanel Grid.Column="2" VerticalAlignment="Center">
-        <TextBlock Text="{Binding Title}" Style="{ThemeResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
-        <TextBlock Text="{Binding Metadata}" Style="{ThemeResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
+      <Border Margin="{Binding Indent}" Width="1" Background="{ThemeResource EdgeBrush}" Visibility="{Binding TreeVisibility}"/>
+      <glass:StatusDot Grid.Column="1" IsRunning="{Binding IsRunning}" Background="{Binding StatusBrush}"/>
+      <glass:GlassPane Grid.Column="2" Width="28" Height="28" CornerRadius="9" Variant="Thin" VerticalAlignment="Center">
+        <FontIcon FontFamily="Segoe Fluent Icons" FontSize="16" Glyph="{Binding Glyph}"/>
+      </glass:GlassPane>
+      <StackPanel Grid.Column="3" VerticalAlignment="Center">
+        <TextBlock Text="{Binding Title}" Style="{StaticResource LiveBodyStrongText}" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Text="{Binding Metadata}" Style="{StaticResource LiveCaptionText}" TextTrimming="CharacterEllipsis"/>
       </StackPanel>
-      <Border Grid.Column="3" MinWidth="22" Padding="4,1" CornerRadius="5" VerticalAlignment="Center"
-              Background="{ThemeResource MachineBadgeBrush}" Visibility="{Binding MachineVisibility}">
-        <TextBlock Text="{Binding Machine}" Style="{ThemeResource CaptionTextBlockStyle}" HorizontalAlignment="Center"/>
-      </Border>
-      <TextBlock Grid.Column="4" Text="{Binding Elapsed}" MinWidth="56" TextAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
-      <TextBlock Grid.Column="5" Text="{Binding TokenCount}" MinWidth="42" TextAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+      <TextBlock Grid.Column="4" Text="{Binding Elapsed}" Style="{StaticResource LiveCaptionText}"
+                 MinWidth="52" TextAlignment="Right" VerticalAlignment="Center"/>
+      <TextBlock Grid.Column="5" Text="{Binding TokenCount}" Style="{StaticResource LiveCaptionText}"
+                 MinWidth="44" TextAlignment="Right" VerticalAlignment="Center"/>
     </Grid>
   </DataTemplate>
 </ResourceDictionary>

@@ -1,3 +1,4 @@
+using HqLive.App.Controls;
 using HqLive.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -12,51 +13,57 @@ internal sealed partial class MainWindow
     private UIElement BuildOverview()
     {
         liveRows.Clear();
-        liveLabel = Text("", "BodyStrong");
-        staleBadge = new Border
-        {
-            Background = Brush("EdgeBrush"), CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 2, 8, 2),
-            Child = Text("Stale", "Caption"), Visibility = Visibility.Collapsed
-        };
-        var liveHeader = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        liveHeader.Children.Add(liveLabel);
-        liveHeader.Children.Add(staleBadge);
-        var body = Stack(Text("Overview", "Title"), liveHeader, MachineStrip());
-        collectorMessage = Text("", "Caption");
-        body.Children.Add(collectorMessage);
-        if (model.ReadError is { } error) body.Children.Add(Text(error, "Caption"));
-
+        liveLabel = Secondary("");
+        staleBadge = Card(Secondary("Stale"), new Thickness(8, 2, 8, 2), GlassVariant.Thin, refracts: false, radius: 12);
+        staleBadge.Visibility = Visibility.Collapsed;
+        collectorMessage = Secondary("");
         if (model.Snapshot is not { } snapshot)
         {
-            body.Children.Add(CollectorSetup());
-            return Scroll(body, "Overview");
+            var setup = Stack(CollectorSetup());
+            setup.VerticalAlignment = VerticalAlignment.Center;
+            setup.HorizontalAlignment = HorizontalAlignment.Center;
+            setup.Margin = new Thickness(32);
+            setup.MaxWidth = 560;
+            return Name(setup, "Overview");
         }
 
+        var liveHeader = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        liveHeader.Children.Add(liveLabel);
+        liveHeader.Children.Add(MachineStrip());
+        liveHeader.Children.Add(staleBadge);
+        var headline = Text(model.RunningCount > 0 ? $"{model.RunningCount} running" : "Nothing running", "Title");
+        if (model.RunningCount > 0)
+        {
+            var tools = snapshot.Running.Where(run => run.Status == "running")
+                .GroupBy(run => run.Tool ?? "Unknown")
+                .OrderByDescending(group => group.Count())
+                .Select(group => $"{ToolName(group.Key)} {group.Count()}");
+            var breakdown = string.Join(" \u00b7 ", tools);
+            ToolTipService.SetToolTip(headline, breakdown);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(headline, breakdown);
+        }
+        var hero = Stack(headline, liveHeader, collectorMessage);
+        if (model.ReadError is { } error) hero.Children.Add(Secondary(error));
+        var body = Stack(hero);
+
         var today = snapshot.Totals?.Today ?? model.HistoryTotals?.Today;
-        var activeTools = snapshot.Running.Where(run => run.Status == "running")
-            .GroupBy(run => run.Tool ?? "Unknown").OrderByDescending(group => group.Count())
-            .Select(group => $"{ToolName(group.Key)} {group.Count()}");
         var tokens = today?.ByTool.Values.Sum(value => value.Total);
         var cost = today?.ByTool.Values.Where(value => value.CostUsd.HasValue).Select(value => value.CostUsd!.Value).ToArray();
         var best = today?.ByProject.OrderByDescending(project => project.Total).FirstOrDefault();
-        const double gap = 10;
-        const double cardWidth = 205;
-        var cards = new ResponsiveCards(width => width >= 5 * cardWidth + 4 * gap ? 5 :
-            width >= 3 * cardWidth + 2 * gap ? 3 : 2, gap);
+        const double gap = 16;
+        var cards = new ResponsiveCards(width => Math.Clamp((int)((width + gap) / (200 + gap)), 1, 4), gap);
         var projectName = SingleLine(Text(best?.Project, "Subtitle"));
         if (best is not null) ToolTipService.SetToolTip(projectName, best.Project);
-        Border[] summaries =
+        GlassPane[] summaries =
         [
-            Card(Stack(Text("Running now", "BodyStrong"), Text(model.RunningCount.ToString(), "Title"),
-                Secondary(string.Join(" · ", activeTools.DefaultIfEmpty("No active tools"))))),
-            Card(Stack(Text("Tokens today", "BodyStrong"), Text(tokens is long total ? Formatters.Tokens(total) : "—", "Title"),
+            Card(Stack(Text("Tokens today", "BodyStrong"), Text(tokens is long total ? Formatters.Tokens(total) : "—", "Number"),
                 Secondary(string.Join(" · ", new[] { "claude", "codex", "opencode" }.Select(tool =>
                     $"{ToolName(tool)} {Formatters.Tokens(today?.ByTool.GetValueOrDefault(tool)?.Total ?? 0)}"))),
-                Secondary($"Cost estimate {Formatters.Cost(cost is { Length: > 0 } ? cost.Sum() : null)}"))),
+                Secondary($"≈ {Formatters.Cost(cost is { Length: > 0 } ? cost.Sum() : null)} estimate")), lift: true),
             LimitCard("5-hour limit", snapshot.Limits?.Claude?.FiveHour, snapshot.Limits?.Codex?.Primary, true),
             LimitCard("Weekly limit", snapshot.Limits?.Claude?.SevenDay, snapshot.Limits?.Codex?.Secondary, false),
             Card(Stack(Text("Top project", "BodyStrong"), projectName,
-                Secondary(best is null ? "—" : $"{Formatters.Tokens(best.Total)} tokens")))
+                Text(best is null ? "—" : Formatters.Tokens(best.Total), "Number"), Secondary("Tokens today")), lift: true)
         ];
         foreach (var summary in summaries)
         {
@@ -64,19 +71,19 @@ internal sealed partial class MainWindow
             cards.Children.Add(summary);
         }
         body.Children.Add(cards);
-        body.Children.Add(Text("Running now", "Subtitle"));
-        body.Children.Add(RunButtons(snapshot.Running, "No running or waiting agents."));
+        body.Children.Add(Stack(Text("Running now", "Subtitle"), RunButtons(snapshot.Running, "No running or waiting agents.")));
         var finished = snapshot.RecentFinished.Where(run =>
             (run.EndedAt ?? run.UpdatedAt)?.LocalDateTime.Date == model.Now.LocalDateTime.Date).ToArray();
         var expander = Name(new Expander
         {
             Header = Text($"Finished today · {finished.Length}", "BodyStrong"), IsExpanded = recentExpanded,
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Content = RunButtons(finished, "No runs finished today.")
+            Content = RunButtons(finished, "No runs finished today.", group: false),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
         }, "Finished today");
         expander.Expanding += (_, _) => recentExpanded = true;
         expander.Collapsed += (_, _) => recentExpanded = false;
-        body.Children.Add(expander);
+        body.Children.Add(Card(expander, new Thickness(0)));
         return Scroll(body, "Overview");
     }
 
@@ -92,64 +99,66 @@ internal sealed partial class MainWindow
                 false => state.OfflineSince is { } since ? $"{id} offline since {Formatters.Clock(since)}" : $"{id} offline",
                 _ => $"{id} unknown"
             };
-            var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-            group.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = StatusBrush(state?.Online switch
+            var group = Name(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 }, label);
+            ToolTipService.SetToolTip(group, label);
+            group.Children.Add(Secondary(id));
+            group.Children.Add(new StatusDot { Background = StatusBrush(state?.Online switch
             {
                 true => state.Stale || state.CollectorOk == false ? "waiting" : "running",
                 false => "failed",
                 _ => "done"
             }) });
-            group.Children.Add(Text(label, "Caption"));
+            if (state?.Online == false) group.Children.Add(Secondary(label[2..]));
             row.Children.Add(group);
         }
         return row;
     }
 
-    private Border LimitCard(string heading, LimitWindow? claude, LimitWindow? codex, bool fiveHour)
+    private GlassPane LimitCard(string heading, LimitWindow? claude, LimitWindow? codex, bool fiveHour)
     {
-        var ring = new Canvas { Width = 88, Height = 88 };
-        var track = new Ellipse { Width = 80, Height = 80, Stroke = Brush("TrackBrush"), StrokeThickness = 2 };
+        var ring = new Canvas { Width = 72, Height = 72 };
+        var track = new Ellipse { Width = 64, Height = 64, Stroke = Brush("TrackBrush"), StrokeThickness = 4 };
         Canvas.SetLeft(track, 4);
         Canvas.SetTop(track, 4);
         ring.Children.Add(track);
-        var tint = Brush("SlateBrush");
+        var tint = new SolidColorBrush(((SolidColorBrush)Brush("PrimaryBrush")!).Color) { Opacity = .8 };
         if (claude?.UsedPct is > 0 and < 100)
         {
-            var start = PointAt(0, 40);
+            var start = PointAt(0, 32);
             var figure = new PathFigure { StartPoint = start };
             figure.Segments.Add(new ArcSegment
             {
-                Point = PointAt(claude.UsedPct.Value, 40), Size = new Size(40, 40),
+                Point = PointAt(claude.UsedPct.Value, 32), Size = new Size(32, 32),
                 IsLargeArc = claude.UsedPct > 50, SweepDirection = SweepDirection.Clockwise
             });
             var path = new PathGeometry();
             path.Figures.Add(figure);
-            ring.Children.Add(new Microsoft.UI.Xaml.Shapes.Path { Data = path, Stroke = tint, StrokeThickness = 3 });
+            ring.Children.Add(new Microsoft.UI.Xaml.Shapes.Path { Data = path, Stroke = tint, StrokeThickness = 4 });
         }
         if (claude?.UsedPct >= 100)
         {
-            var full = new Ellipse { Width = 80, Height = 80, Stroke = tint, StrokeThickness = 3 };
+            var full = new Ellipse { Width = 64, Height = 64, Stroke = tint, StrokeThickness = 4 };
             Canvas.SetLeft(full, 4);
             Canvas.SetTop(full, 4);
             ring.Children.Add(full);
         }
         if (fiveHour)
         {
-            var first = PointAt(60, 36);
-            var last = PointAt(60, 44);
+            var first = PointAt(60, 28);
+            var last = PointAt(60, 36);
             ring.Children.Add(new Line { X1 = first.X, Y1 = first.Y, X2 = last.X, Y2 = last.Y, Stroke = tint, StrokeThickness = 2 });
         }
         var value = Text(Formatters.Percent(claude?.UsedPct), "BodyStrong");
         value.HorizontalAlignment = HorizontalAlignment.Center;
         value.VerticalAlignment = VerticalAlignment.Center;
-        var gauge = new Grid { Width = 88, Height = 88 };
+        var gauge = new Grid { Width = 72, Height = 72 };
         gauge.Children.Add(ring);
         gauge.Children.Add(value);
         var reading = Stack(gauge);
         reading.Spacing = 2;
         if (fiveHour)
         {
-            var caption = Secondary("Codex takes over");
+            var caption = Secondary("Codex takes over at 60%");
             caption.HorizontalAlignment = HorizontalAlignment.Center;
             caption.TextAlignment = TextAlignment.Center;
             reading.Children.Add(caption);
@@ -163,39 +172,40 @@ internal sealed partial class MainWindow
         limitInfo.Children.Add(info);
         var contents = Stack(Text(heading, "BodyStrong"), limitInfo);
         contents.Spacing = 3;
-        return Card(contents, new Thickness(10, 8, 10, 8));
+        return Card(contents, new Thickness(12), lift: true);
 
         static Point PointAt(double percentage, double radius)
         {
             double angle = percentage * 2 * Math.PI / 100;
-            return new(44 + radius * Math.Sin(angle), 44 - radius * Math.Cos(angle));
+            return new(36 + radius * Math.Sin(angle), 36 - radius * Math.Cos(angle));
         }
     }
 
-    private UIElement RunButtons(IReadOnlyList<Run> runs, string empty)
+    private UIElement RunButtons(IReadOnlyList<Run> runs, string empty, bool group = true)
     {
-        if (runs.Count == 0) return Text(empty);
+        if (runs.Count == 0) return group ? Card(Secondary(empty)) : Secondary(empty);
         var list = Stack();
-        list.Spacing = 3;
+        list.Spacing = 0;
         var ordered = runs.OrderByDescending(run => run.UpdatedAt).ToArray();
         var ids = ordered.Select(run => run.Id).ToHashSet();
         var lookup = ordered.ToLookup(run => run.ParentId ?? "");
         var seen = new HashSet<string>();
         foreach (Run run in ordered.Where(run => run.ParentId is null || !ids.Contains(run.ParentId))) Add(run, run.ParentId is null ? 0 : 1);
         foreach (Run run in ordered) Add(run, 0);
-        return list;
+        return group ? Card(list, new Thickness(0, 4, 0, 4)) : list;
 
         void Add(Run run, int depth)
         {
             if (!seen.Add(run.Id)) return;
             var row = Row(run, depth);
             liveRows.Add(row);
-            var button = Name(new Button
+            var button = Name(new GlassRowButton
             {
-                Content = row, ContentTemplate = RunTemplate, Padding = new Thickness(8, 0, 8, 0),
+                Content = row, ContentTemplate = RunTemplate, Padding = new Thickness(0), Style = RowButtonStyle,
                 HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
             }, row.AccessibleName);
             button.Click += (_, _) => OpenDetail(run, button);
+            if (list.Children.Count > 0) list.Children.Add(Divider());
             list.Children.Add(button);
             foreach (Run child in lookup[run.Id]) Add(child, depth + 1);
         }

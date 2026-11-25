@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.AppNotifications;
 using Microsoft.Windows.AppNotifications.Builder;
 using System.Diagnostics;
-using Windows.UI.ViewManagement;
+using HqLive.App.Controls;
 using Drawing = System.Drawing;
 
 namespace HqLive.App;
@@ -64,7 +64,8 @@ public partial class App : Application
 
     private void CreateTray()
     {
-        var menu = new MenuFlyout { AreOpenCloseAnimationsEnabled = new UISettings().AnimationsEnabled };
+        var menu = new MenuFlyout { AreOpenCloseAnimationsEnabled = VisualPreferences.Animate };
+        menu.Opening += (_, _) => menu.AreOpenCloseAnimationsEnabled = VisualPreferences.Animate;
         Add("Open", () => main!.Open());
         Add("Compact pill", TogglePill);
         pauseItem = MainWindow.Name(new ToggleMenuFlyoutItem { Text = "Pause notifications" }, "Pause notifications");

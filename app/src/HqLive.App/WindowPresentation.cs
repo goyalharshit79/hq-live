@@ -142,8 +142,8 @@ internal sealed partial class MainWindow
         titleBar.ButtonInactiveForegroundColor = dark ? Color(168, 191) : Color(168, 71);
         titleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
         titleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-        titleBar.ButtonHoverBackgroundColor = dark ? Color(25, 255) : Color(18, 0);
-        titleBar.ButtonPressedBackgroundColor = dark ? Color(46, 255) : Color(32, 0);
+        titleBar.ButtonHoverBackgroundColor = dark ? Color(15, 255) : Color(15, 0);
+        titleBar.ButtonPressedBackgroundColor = dark ? Color(26, 255) : Color(26, 0);
 
         static Windows.UI.Color Color(byte alpha, byte gray) => Windows.UI.Color.FromArgb(alpha, gray, gray, gray);
     }

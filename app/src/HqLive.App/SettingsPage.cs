@@ -20,12 +20,28 @@ internal sealed partial class MainWindow
 
     private UIElement CollectorSetup()
     {
-        var content = Stack(Text("Collector setup", "Subtitle"), Text(InstallCommand),
-            ActionButton("Copy install command", () => Copy(InstallCommand)));
-        if (!File.Exists(InstallScript)) return Card(content);
-
-        var status = Text("", "Caption");
-        var install = Name(new Button { Content = "Install collector task" }, "Install collector task");
+        var icon = Glyph("\uE9D9", 24);
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        var headline = Text("No data yet", "Subtitle");
+        headline.TextAlignment = TextAlignment.Center;
+        var message = collectorMessage ?? Secondary("Collector data is unavailable.");
+        message.TextAlignment = TextAlignment.Center;
+        var content = Stack(icon, headline, message);
+        var canInstall = File.Exists(InstallScript);
+        var status = Secondary("");
+        var install = Name(new Button
+        {
+            Content = canInstall ? "Install collector task" : "Copy install command",
+            HorizontalAlignment = HorizontalAlignment.Center
+        }, canInstall ? "Install collector task" : "Copy install command");
+        ToolTipService.SetToolTip(install, InstallCommand);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(install, InstallCommand);
+        if (!canInstall)
+        {
+            install.Click += (_, _) => Copy(InstallCommand);
+            content.Children.Add(install);
+            return Card(content, new Thickness(24));
+        }
         install.Click += async (_, _) => await RunAction(install, status, async () =>
         {
             var info = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
@@ -37,7 +53,8 @@ internal sealed partial class MainWindow
         });
         content.Children.Add(install);
         content.Children.Add(status);
-        return Card(content);
+        if (model.ReadError is { } error) content.Children.Add(Secondary(error));
+        return Card(content, new Thickness(24));
     }
 
     private UIElement BuildSettings()
@@ -51,6 +68,8 @@ internal sealed partial class MainWindow
         var data = Edit("Data folder", settings.DataFolder);
         var hub = Edit("Hub folder", settings.HubFolder);
         var theme = Name(new ComboBox { ItemsSource = Enum.GetNames<AppTheme>(), SelectedIndex = (int)settings.Theme }, "Theme");
+        var reduce = Toggle("Reduce transparency", settings.ReduceTransparency);
+        var refract = Toggle("Refraction", settings.Refraction);
         var start = Toggle("Start with Windows", settings.StartWithWindows);
         var finished = Toggle("Agent finished", settings.NotifyFinished);
         var failed = Toggle("Agent failed", settings.NotifyFailed);
@@ -70,6 +89,7 @@ internal sealed partial class MainWindow
             {
                 RefreshIntervalSeconds = (int)interval.Value,
                 DataFolder = dataFolder, HubFolder = hubFolder, Theme = (AppTheme)Math.Max(0, theme.SelectedIndex),
+                ReduceTransparency = reduce.IsOn, Refraction = refract.IsOn,
                 StartWithWindows = start.IsOn, NotifyFinished = finished.IsOn, NotifyFailed = failed.IsOn,
                 NotifyLimit60 = limit60.IsOn, NotifyLimit85 = limit85.IsOn, NotifyWorkerOffline = offline.IsOn,
                 PauseNotifications = paused.IsOn
@@ -135,6 +155,8 @@ internal sealed partial class MainWindow
         var body = Stack(Text("Settings", "Title"),
             SettingsGroup("Appearance and refresh",
                 SettingsRow("Theme", "Choose a light or dark theme, or follow Windows.", theme),
+                SettingsRow("Reduce transparency", "Use solid window and card surfaces.", reduce),
+                SettingsRow("Refraction", "Bend the backdrop at glass edges where supported.", refract),
                 SettingsRow("Refresh interval", "Seconds between automatic refreshes.", interval),
                 SettingsRow("Start with Windows", "Start HQ Live in the tray when you sign in.", start)),
             SettingsGroup("Folders",
@@ -211,14 +233,19 @@ internal sealed partial class MainWindow
         control.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(control, 1);
         layout.Children.Add(control);
-        return Card(layout, new Thickness(14, 8, 14, 8));
+        return new Border { Padding = new Thickness(16, 10, 16, 10), Child = layout };
     }
 
-    private static StackPanel SettingsGroup(string heading, params UIElement[] rows)
+    private StackPanel SettingsGroup(string heading, params UIElement[] rows)
     {
-        var section = Stack(Text(heading, "Subtitle"));
-        foreach (var row in rows) section.Children.Add(row);
-        return section;
+        var list = Stack();
+        list.Spacing = 0;
+        foreach (var row in rows)
+        {
+            if (list.Children.Count > 0) list.Children.Add(Divider());
+            list.Children.Add(row);
+        }
+        return Stack(Text(heading, "Subtitle"), Card(list, new Thickness(0)));
     }
 
     private static TextBox Edit(string label, string value) =>

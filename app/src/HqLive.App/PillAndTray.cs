@@ -1,8 +1,8 @@
+using HqLive.App.Controls;
 using HqLive.Core;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System.Runtime.InteropServices;
@@ -14,8 +14,9 @@ namespace HqLive.App;
 internal sealed partial class PillWindow : Window
 {
     private readonly LiveViewModel model;
-    private readonly Border shell;
-    private readonly Border highlight;
+    private readonly Grid root;
+    private readonly StatusDot dot;
+    private readonly TextBlock limit;
     private readonly TextBlock summary;
     private PointInt32 cursorStart;
     private PointInt32 windowStart;
@@ -26,71 +27,125 @@ internal sealed partial class PillWindow : Window
     {
         this.model = model;
         Title = "HQ Live compact pill";
-        SystemBackdrop = new DesktopAcrylicBackdrop();
-        var presenter = OverlappedPresenter.Create();
-        presenter.SetBorderAndTitleBar(false, false);
-        presenter.IsAlwaysOnTop = true;
-        presenter.IsResizable = presenter.IsMaximizable = presenter.IsMinimizable = false;
-        AppWindow.SetPresenter(presenter);
-        AppWindow.IsShownInSwitchers = false;
-        AppWindow.Resize(new SizeInt32(256, 54));
-
-        var grip = MainWindow.Name(new FontIcon
-        {
-            Glyph = "\uE784", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 15
-        }, "Drag compact pill");
+        dot = MainWindow.Name(new StatusDot(), "Running status");
         var handle = MainWindow.Name(new Border
         {
-            Width = 36, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Child = grip
+            Width = 28, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Child = new Grid { Children = { dot } }
         }, "Drag compact pill");
+        dot.HorizontalAlignment = HorizontalAlignment.Center;
+        ToolTipService.SetToolTip(handle, "Drag compact pill");
         handle.PointerPressed += DragStart;
         handle.PointerMoved += DragMove;
         handle.PointerReleased += DragEnd;
         handle.PointerCaptureLost += async (_, _) => await SavePositionAsync();
 
-        summary = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
-        Typography.SetNumeralAlignment(summary, FontNumeralAlignment.Tabular);
-        var button = MainWindow.Name(new Button
+        summary = new TextBlock { Style = (Style)Application.Current.Resources["LiveBodyStrongText"] };
+        limit = new TextBlock { Style = (Style)Application.Current.Resources["LiveCaptionText"], VerticalAlignment = VerticalAlignment.Center };
+        var labels = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        labels.Children.Add(summary);
+        labels.Children.Add(limit);
+        var button = MainWindow.Name(new GlassRowButton
         {
-            Content = summary, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch
+            Content = labels, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 0, 6, 0),
+            Style = (Style)Application.Current.Resources["GlassRowButton"], Height = 34
         }, "Open HQ Live");
         button.Click += (_, _) => open();
-        var area = new Grid { ColumnSpacing = 4, Padding = new Thickness(0, 0, 8, 0) };
+        var area = new Grid { Padding = new Thickness(4, 0, 8, 0) };
         area.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         area.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         area.Children.Add(handle);
         Grid.SetColumn(button, 1);
         area.Children.Add(button);
-        highlight = new Border { CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(0, 1, 0, 0), Child = area };
-        shell = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Child = highlight };
-        Content = shell;
-        shell.ActualThemeChanged += (_, _) => ApplyBrushes();
+        root = new Grid
+        {
+            Children =
+            {
+                new GlassPane { Variant = GlassVariant.Thin, CornerRadius = new CornerRadius(22), Content = area }
+            }
+        };
+        Content = root;
+        SystemBackdrop = new LiveAcrylicBackdrop();
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.SetBorderAndTitleBar(false, false);
+            presenter.IsAlwaysOnTop = true;
+            presenter.IsResizable = presenter.IsMaximizable = presenter.IsMinimizable = false;
+        }
+        nint hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        HideFromSwitchers(hwnd);
+        root.ActualThemeChanged += (_, _) => Refresh();
         ApplyTheme();
-        Refresh();
 
         var display = model.Settings is { PillX: int x, PillY: int y }
             ? DisplayArea.GetFromPoint(new PointInt32(x, y), DisplayAreaFallback.Nearest)
             : DisplayArea.Primary;
         RectInt32 work = display.WorkArea;
-        AppWindow.Move(new PointInt32(
-            Math.Clamp(model.Settings.PillX ?? work.X + work.Width - 272, work.X, Math.Max(work.X, work.X + work.Width - 256)),
-            Math.Clamp(model.Settings.PillY ?? work.Y + 16, work.Y, Math.Max(work.Y, work.Y + work.Height - 54))));
+        AppWindow.Move(new PointInt32(work.X + work.Width / 2, work.Y + work.Height / 2));
+        var size = PillSize(hwnd);
+        AppWindow.MoveAndResize(new RectInt32(
+            Math.Clamp(model.Settings.PillX ?? work.X + work.Width - size.Width - 16, work.X, Math.Max(work.X, work.X + work.Width - size.Width)),
+            Math.Clamp(model.Settings.PillY ?? work.Y + 16, work.Y, Math.Max(work.Y, work.Y + work.Height - size.Height)),
+            size.Width, size.Height));
+        ApplyRegion(hwnd, size);
+        AppWindow.Changed += (_, change) =>
+        {
+            if (change.DidSizeChange) ApplyRegion(hwnd, AppWindow.Size);
+        };
     }
 
-    public void Refresh() => summary.Text = model.TrayText;
+    public void Refresh()
+    {
+        summary.Text = $"{model.RunningCount} running";
+        limit.Text = $"5h {model.FiveHour.Replace("%", " %")}";
+        dot.IsRunning = model.RunningCount > 0;
+        dot.Background = MainWindow.ThemeBrush(root, dot.IsRunning ? "RunningBrush" : "DoneBrush");
+    }
 
     public void ApplyTheme()
     {
-        shell.RequestedTheme = MainWindow.ToElementTheme(model.Settings.Theme);
-        ApplyBrushes();
+        root.RequestedTheme = MainWindow.ToElementTheme(model.Settings.Theme);
+        Refresh();
     }
 
-    private void ApplyBrushes()
+    private static void HideFromSwitchers(nint hwnd)
     {
-        shell.Background = MainWindow.ThemeBrush(shell, "CardGlass");
-        shell.BorderBrush = MainWindow.ThemeBrush(shell, "EdgeBrush");
-        highlight.BorderBrush = MainWindow.ThemeBrush(shell, "HighlightBrush");
+        const int extendedStyle = -20;
+        const int toolWindow = 0x80;
+        const int appWindow = 0x40000;
+        nint style = GetWindowLongPtr(hwnd, extendedStyle);
+        SetWindowLongPtr(hwnd, extendedStyle, (style | toolWindow) & ~appWindow);
     }
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtr(nint hwnd, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
+
+    private static SizeInt32 PillSize(nint hwnd)
+    {
+        double scale = Math.Max(96u, GetDpiForWindow(hwnd)) / 96d;
+        return new((int)Math.Round(232 * scale), (int)Math.Round(44 * scale));
+    }
+
+    private static void ApplyRegion(nint hwnd, SizeInt32 size)
+    {
+        nint region = CreateRoundRectRgn(0, 0, size.Width + 1, size.Height + 1, size.Height, size.Height);
+        if (region != 0 && SetWindowRgn(hwnd, region, true) == 0) DeleteObject(region);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowRgn(nint hwnd, nint region, [MarshalAs(UnmanagedType.Bool)] bool redraw);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(nint handle);
 
     private void DragStart(object sender, PointerRoutedEventArgs args)
     {

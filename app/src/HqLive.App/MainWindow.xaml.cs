@@ -1,3 +1,4 @@
+using HqLive.App.Controls;
 using HqLive.Core;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -7,7 +8,6 @@ using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System.Diagnostics;
-using System.Numerics;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Run = HqLive.Core.Run;
@@ -23,7 +23,7 @@ internal sealed partial class MainWindow : Window
     private UIElement? detailOrigin;
     private int detailVersion;
     private TextBlock? liveLabel;
-    private Border? staleBadge;
+    private FrameworkElement? staleBadge;
     private TextBlock? collectorMessage;
     private bool recentExpanded;
     public bool HideOnClose { get; set; }
@@ -33,50 +33,38 @@ internal sealed partial class MainWindow : Window
         this.model = model;
         InitializeComponent();
         Title = "HQ Live";
-        DetailEdge.Shadow = new ThemeShadow();
-        DetailEdge.Translation = new Vector3(0, 0, 8);
+        ApplyTheme();
+        SystemBackdrop = new LiveAcrylicBackdrop();
+        BuildSidebar();
+        BuildDetailSheet();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragBar);
         ConfigureWindow();
-        DetailClose.Click += (_, _) => DetailSplit.IsPaneOpen = false;
         var escape = new KeyboardAccelerator { Key = VirtualKey.Escape };
         escape.Invoked += (_, args) =>
         {
-            if (!DetailSplit.IsPaneOpen) return;
-            DetailSplit.IsPaneOpen = false;
+            if (!DetailIsOpen) return;
+            CloseDetail();
             args.Handled = true;
         };
         Root.KeyboardAccelerators.Add(escape);
-        DetailSplit.PaneOpened += (_, _) => DetailClose.Focus(FocusState.Programmatic);
-        DetailSplit.PaneClosed += (_, _) =>
-        {
-            detailVersion++;
-            if (detailOrigin is Control control) control.Focus(FocusState.Keyboard);
-            detailOrigin = null;
-        };
-        Nav.SelectionChanged += (_, args) =>
-        {
-            if (args.SelectedItem is NavigationViewItem item && item.Tag is string name && name != currentPage)
-            {
-                currentPage = name;
-                ShowPage();
-            }
-        };
         Root.ActualThemeChanged += (_, _) =>
         {
             ApplyCaptionColors();
+            UpdateNavigation();
             foreach (var row in liveRows.Concat(historyRows)) row.StatusBrush = StatusBrush(row.Run.Status);
             RefreshPage();
         };
+        Root.Loaded += (_, _) => VisualPreferences.Changed += StopDisabledMotion;
+        Root.Unloaded += (_, _) => VisualPreferences.Changed -= StopDisabledMotion;
         model.Refreshed += RefreshPage;
         model.Ticked += Tick;
-        Nav.SelectedItem = Nav.MenuItems[0];
         ShowPage();
     }
 
     public void Open(bool settings = false)
     {
-        if (settings) Nav.SelectedItem = SettingsItem;
+        if (settings) Navigate("Settings");
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
             presenter.Restore();
         AppWindow.Show();
@@ -92,6 +80,7 @@ internal sealed partial class MainWindow : Window
 
     public void ApplyTheme()
     {
+        VisualPreferences.Apply(model.Settings.ReduceTransparency, model.Settings.Refraction);
         Root.RequestedTheme = ToElementTheme(model.Settings.Theme);
         ApplyCaptionColors();
     }
@@ -103,6 +92,13 @@ internal sealed partial class MainWindow : Window
         _ => ElementTheme.Default
     };
 
+    private void StopDisabledMotion()
+    {
+        if (VisualPreferences.Animate) return;
+        VisualPreferences.StopFade(Page);
+        StopDetailMotion();
+    }
+
     private void ShowPage()
     {
         historyVersion++;
@@ -110,7 +106,7 @@ internal sealed partial class MainWindow : Window
         historyRows.Clear();
         liveLabel = collectorMessage = null;
         staleBadge = null;
-        DetailSplit.IsPaneOpen = false;
+        CloseDetail();
         Page.Content = currentPage switch
         {
             "Agents" => BuildAgents(),
@@ -119,6 +115,7 @@ internal sealed partial class MainWindow : Window
             "Settings" => BuildSettings(),
             _ => BuildOverview()
         };
+        VisualPreferences.Fade(Page, 180);
         Tick();
     }
 
@@ -136,7 +133,7 @@ internal sealed partial class MainWindow : Window
 
     private void Rebuild(Func<UIElement> build)
     {
-        if (DetailSplit.IsPaneOpen) return;
+        if (DetailIsOpen) return;
         double offset = (Page.Content as ScrollViewer)?.VerticalOffset ?? 0;
         int buttonIndex = -1;
         if (Page.Content is UIElement old && Root.XamlRoot is { } xamlRoot &&
@@ -169,14 +166,14 @@ internal sealed partial class MainWindow : Window
     {
         if (liveLabel is not null)
             liveLabel.Text = model.Snapshot is null ? "No data yet" :
-                model.Snapshot.GeneratedAt is null ? "Live · update time unavailable" :
-                $"Live · updated {Formatters.Ago(model.Snapshot.GeneratedAt, model.Now)}";
+                model.Snapshot.GeneratedAt is null ? "Live Â· update time unavailable" :
+                $"Live Â· updated {Formatters.Ago(model.Snapshot.GeneratedAt, model.Now)}";
         if (staleBadge is not null)
             staleBadge.Visibility = model.Snapshot?.GeneratedAt is { } generated && model.Now - generated > TimeSpan.FromSeconds(60)
                 ? Visibility.Visible : Visibility.Collapsed;
         UpdateCollector();
         foreach (var row in liveRows.Concat(historyRows)) row.Tick(model.Now);
-        if (detailElapsed is not null && DetailSplit.IsPaneOpen && detailRun is not null)
+        if (detailElapsed is not null && DetailIsOpen && detailRun is not null)
             detailElapsed.Text = DurationFor(detailRun);
     }
 
@@ -189,18 +186,23 @@ internal sealed partial class MainWindow : Window
 
     private static TextBlock Text(string? text, string style = "Body", bool mono = false)
     {
-        var block = new TextBlock { Text = text ?? "—", TextWrapping = TextWrapping.Wrap };
-        if (Application.Current.Resources.TryGetValue(style + "TextBlockStyle", out object resource))
+        var block = new TextBlock { Text = text ?? "â€”", TextWrapping = TextWrapping.Wrap };
+        if (Application.Current.Resources.TryGetValue("Live" + style + "Text", out object resource))
             block.Style = (Style)resource;
         Typography.SetNumeralAlignment(block, FontNumeralAlignment.Tabular);
-        if (mono) block.FontFamily = new FontFamily("Cascadia Mono");
+        if (mono)
+        {
+            block.FontFamily = new FontFamily("Cascadia Mono");
+            block.FontSize = 12;
+        }
         return block;
     }
 
     private static ScrollViewer Scroll(StackPanel contents, string name)
     {
-        contents.Padding = new Thickness(20, 12, 20, 24);
-        contents.Spacing = 14;
+        contents.Margin = new Thickness(32, 12, 32, 32);
+        contents.MaxWidth = 1180;
+        contents.Spacing = 32;
         return Name(new ScrollViewer
         {
             Content = contents, HorizontalScrollMode = ScrollMode.Disabled,
@@ -217,20 +219,12 @@ internal sealed partial class MainWindow : Window
 
     private Brush? Brush(string key) => ThemeBrush(Root, key);
 
-    private void UpdateCardColors(Border card)
-    {
-        card.Background = Brush("CardGlass");
-        card.BorderBrush = Brush("EdgeBrush");
-        if (card.Child is Border inner) inner.BorderBrush = Brush("HighlightBrush");
-    }
+    private static TextBlock Secondary(string? value, string style = "Caption") => Text(value, style);
 
-    private TextBlock Secondary(string? value, string style = "Caption")
+    private Border Divider() => new()
     {
-        var text = Text(value, style);
-        text.Foreground = Brush("SecondaryBrush");
-        text.ActualThemeChanged += (_, _) => text.Foreground = Brush("SecondaryBrush");
-        return text;
-    }
+        Height = 1, Margin = new Thickness(16, 0, 0, 0), Background = Brush("EdgeBrush")
+    };
 
     private static TextBlock SingleLine(TextBlock text)
     {
@@ -257,27 +251,33 @@ internal sealed partial class MainWindow : Window
         _ => "DoneBrush"
     });
 
-    private Border Card(UIElement content, Thickness? padding = null)
+    private static GlassPane Card(UIElement content, Thickness? padding = null,
+        GlassVariant variant = GlassVariant.Regular, bool lift = false, bool refracts = true, double radius = 20) => new()
     {
-        var card = new Border
-        {
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
-            Shadow = new ThemeShadow(), Translation = new Vector3(0, 0, 8),
-            Child = new Border
-            {
-                BorderThickness = new Thickness(0, 1, 0, 0), CornerRadius = new CornerRadius(11),
-                Padding = padding ?? new Thickness(14), Child = content
-            }
-        };
-        UpdateCardColors(card);
-        card.ActualThemeChanged += (_, _) => UpdateCardColors(card);
-        return card;
-    }
+        Content = content, Padding = padding ?? new Thickness(16), Variant = variant, LiftOnHover = lift,
+        CornerRadius = new CornerRadius(radius), Refracts = refracts
+    };
 
     internal static T Name<T>(T element, string name) where T : DependencyObject
     {
         AutomationProperties.SetName(element, name);
         return element;
+    }
+
+    private static GlassPane EmptyState(string glyph, string title, UIElement description, Button action)
+    {
+        var icon = Glyph(glyph, 24);
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        var heading = Text(title, "Subtitle");
+        heading.TextAlignment = TextAlignment.Center;
+        if (description is TextBlock text) text.TextAlignment = TextAlignment.Center;
+        action.HorizontalAlignment = HorizontalAlignment.Center;
+        var card = Card(Stack(icon, heading, description, action), new Thickness(24));
+        card.MaxWidth = 480;
+        card.Margin = new Thickness(24);
+        card.HorizontalAlignment = HorizontalAlignment.Center;
+        card.VerticalAlignment = VerticalAlignment.Center;
+        return card;
     }
 
     private static Button ActionButton(string label, Action action, string? accessibleName = null)

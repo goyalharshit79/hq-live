@@ -1,3 +1,6 @@
+using HqLive.App.Controls;
+using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Media;
 using HqLive.Core;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -8,7 +11,7 @@ namespace HqLive.App;
 internal sealed partial class MainWindow
 {
     private readonly List<RunRow> historyRows = [];
-    private readonly Dictionary<string, ComboBox> filters = new();
+    private readonly Dictionary<string, ListView> filters = new();
     private int historyVersion;
     private DispatcherQueueTimer? searchDebounce;
     private TextBox? search;
@@ -16,6 +19,9 @@ internal sealed partial class MainWindow
     private CalendarDatePicker? through;
     private ListView? results;
     private TextBlock? resultStatus;
+    private GlassPane? emptyHistory;
+    private GlassPane? historyList;
+    private TextBlock? emptyHistoryMessage;
     private bool updatingFacets;
     private Run? detailRun;
     private TextBlock? detailElapsed;
@@ -29,64 +35,131 @@ internal sealed partial class MainWindow
         searchDebounce.Tick -= SearchTick;
         searchDebounce.Tick += SearchTick;
 
-        search = Name(new TextBox { PlaceholderText = "Search titles, projects and excerpts" }, "Search run history");
-        search.TextChanged += (_, _) => ScheduleHistory();
-        var filterGrid = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
-        for (int i = 0; i < 4; i++) filterGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        filterGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        filterGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        filters.Clear();
-        string[] names = ["Tool", "Machine", "Project", "Status", "Model"];
-        for (int i = 0; i < names.Length; i++)
+        search = Numeric(Name(new TextBox
         {
-            string name = names[i];
-            var picker = Name(new ComboBox { Header = name, HorizontalAlignment = HorizontalAlignment.Stretch }, name + " filter");
-            picker.ItemsSource = new[] { "All" };
-            picker.SelectedIndex = 0;
-            picker.SelectionChanged += (_, _) => ScheduleHistory();
+            PlaceholderText = "Search titles, projects and excerpts", BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(20), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+        }, "Search run history"));
+        search.TextChanged += (_, _) => ScheduleHistory();
+        var filterGrid = new ResponsiveCards(width => width >= 720 ? 7 : width >= 480 ? 4 : 3, 8);
+        filters.Clear();
+        foreach (string name in new[] { "Tool", "Machine", "Project", "Status", "Model" })
+        {
+            var picker = Name(new ListView
+            {
+                MaxHeight = 320, MinWidth = 176, SelectionMode = ListViewSelectionMode.Single,
+                ItemsSource = new[] { "All" }, SelectedIndex = 0, IsItemClickEnabled = true
+            }, name + " filter options");
             filters.Add(name, picker);
-            Place(picker, i);
+            var trigger = FilterButton(name, picker);
+            picker.SelectionChanged += (_, _) =>
+            {
+                string label = picker.SelectedIndex > 0 ? $"{name} \u00b7 {picker.SelectedItem}" : name;
+                trigger.Content = SingleLine(Secondary(label));
+                ToolTipService.SetToolTip(trigger, label);
+                ScheduleHistory();
+            };
+            picker.ItemClick += (_, args) =>
+            {
+                picker.SelectedItem = args.ClickedItem;
+                trigger.Flyout.Hide();
+            };
+            filterGrid.Children.Add(FilterCapsule(trigger));
         }
-        from = Numeric(Name(new CalendarDatePicker { Header = "From", HorizontalAlignment = HorizontalAlignment.Stretch }, "History start date"));
-        through = Numeric(Name(new CalendarDatePicker { Header = "Through", HorizontalAlignment = HorizontalAlignment.Stretch }, "History end date"));
-        from.DateChanged += (_, _) => ScheduleHistory();
-        through.DateChanged += (_, _) => ScheduleHistory();
-        Place(from, 5);
-        Place(through, 6);
-        Place(ActionButton("Clear", () =>
+        from = Numeric(Name(new CalendarDatePicker { Header = "From" }, "History start date"));
+        through = Numeric(Name(new CalendarDatePicker { Header = "Through" }, "History end date"));
+        var date = FilterButton("Date", Stack(from, through));
+        from.DateChanged += (_, _) => DateChanged();
+        through.DateChanged += (_, _) => DateChanged();
+        filterGrid.Children.Add(FilterCapsule(date));
+        var clear = Name(new GlassRowButton { Content = "Clear" }, "Clear history filters");
+        clear.Click += (_, _) =>
         {
             search.Text = "";
             foreach (var picker in filters.Values) picker.SelectedIndex = 0;
             from.Date = through.Date = null;
             ScheduleHistory();
-        }, "Clear history filters"), 7);
-        resultStatus = Text("Reading history…", "Caption");
-        var header = Stack(Text("Agents", "Title"), search, filterGrid, resultStatus);
+        };
+        clear.Style = RowButtonStyle;
+        clear.CornerRadius = new CornerRadius(18);
+        filterGrid.Children.Add(FilterCapsule(clear));
+        resultStatus = Secondary("Reading history\u2026");
+        var header = Stack(Text("Agents", "Title"),
+            Card(search, new Thickness(4), GlassVariant.Thin, refracts: false, radius: 22), filterGrid, resultStatus);
+
         results = Name(new ListView
         {
-            ItemTemplate = RunTemplate, IsItemClickEnabled = true, SelectionMode = ListViewSelectionMode.None
+            ItemTemplate = RunTemplate, IsItemClickEnabled = true, SelectionMode = ListViewSelectionMode.None,
+            ItemsPanel = (ItemsPanelTemplate)Application.Current.Resources["HistoryItemsPanel"],
+            ItemContainerStyle = (Style)Application.Current.Resources["GlassListItem"]
         }, "Run search results");
+        results.GroupStyle.Add(new GroupStyle
+        {
+            HeaderTemplate = (DataTemplate)Application.Current.Resources["HistoryDayHeader"]
+        });
         results.ItemClick += (_, args) =>
         {
             if (args.ClickedItem is RunRow row)
                 OpenDetail(row.Run, results.ContainerFromItem(row) as UIElement ?? results);
         };
+        results.KeyDown += (_, args) =>
+        {
+            if (args.Handled || args.Key != Windows.System.VirtualKey.Enter ||
+                FocusManagerForResults() is not ListViewItem { Content: RunRow row } item) return;
+            OpenDetail(row.Run, item);
+            args.Handled = true;
+        };
 
-        var page = new Grid { Padding = new Thickness(20, 12, 20, 12), RowSpacing = 8 };
+        var page = new Grid { Margin = new Thickness(32, 12, 32, 24), MaxWidth = 1180, RowSpacing = 16 };
         page.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        page.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        page.RowDefinitions.Add(new() { Height = Star });
         page.Children.Add(header);
-        Grid.SetRow(results, 1);
-        page.Children.Add(results);
+        historyList = Card(results, new Thickness(0, 4, 0, 4));
+        Grid.SetRow(historyList, 1);
+        page.Children.Add(historyList);
+        emptyHistoryMessage = Secondary("");
+        var retry = Name(new Button { Content = "Refresh history" }, "Refresh history");
+        retry.Click += async (_, _) => await QueryHistoryAsync();
+        emptyHistory = EmptyState("\uE721", "No runs to show", emptyHistoryMessage, retry);
+        emptyHistory.Visibility = Visibility.Collapsed;
+        Grid.SetRow(emptyHistory, 1);
+        page.Children.Add(emptyHistory);
         _ = QueryHistoryAsync();
         return page;
 
-        void Place(FrameworkElement element, int index)
+        object? FocusManagerForResults() => results.XamlRoot is { } root
+            ? Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) : null;
+
+        void DateChanged()
         {
-            Grid.SetRow(element, index / 4);
-            Grid.SetColumn(element, index % 4);
-            filterGrid.Children.Add(element);
+            date.Content = Secondary(from.Date.HasValue || through.Date.HasValue ? "Date \u00b7 filtered" : "Date");
+            ScheduleHistory();
         }
+
+        static GlassPane FilterCapsule(Button button) =>
+            Card(button, new Thickness(0), GlassVariant.Thin, refracts: false, radius: 18);
+
+        static Button FilterButton(string label, UIElement options)
+        {
+            var flyout = new Flyout
+            {
+                Content = Card(options, new Thickness(12), GlassVariant.Thick),
+                AreOpenCloseAnimationsEnabled = VisualPreferences.Animate,
+                FlyoutPresenterStyle = (Style)Application.Current.Resources["GlassFlyoutPresenter"]
+            };
+            var button = Name(new GlassRowButton
+            {
+                Content = Secondary(label), Flyout = flyout, Height = 36, Padding = new Thickness(10, 0, 10, 0),
+                Style = RowButtonStyle, CornerRadius = new CornerRadius(18)
+            }, label + " filter");
+            flyout.Opening += (_, _) => flyout.AreOpenCloseAnimationsEnabled = VisualPreferences.Animate;
+            return button;
+        }
+    }
+
+    private sealed class HistoryDay(string heading, IEnumerable<RunRow> rows) : List<RunRow>(rows)
+    {
+        public string Heading { get; } = heading;
     }
 
     private void SearchTick(DispatcherQueueTimer sender, object args) => _ = QueryHistoryAsync();
@@ -138,11 +211,24 @@ internal sealed partial class MainWindow
         void SetRows(IReadOnlyList<Run> runs, string status)
         {
             resultStatus.Text = status;
+            bool any = runs.Count > 0;
+            if (emptyHistory is not null && emptyHistoryMessage is not null && historyList is not null)
+            {
+                emptyHistoryMessage.Text = status;
+                resultStatus.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+                historyList.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+                emptyHistory.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+            }
             if (historyRows.Select(row => row.Run with { Models = [], Children = [] })
                     .SequenceEqual(runs.Select(run => run with { Models = [], Children = [] }))) return;
             historyRows.Clear();
             historyRows.AddRange(runs.Select(run => Row(run)));
-            results.ItemsSource = historyRows.ToArray();
+            var today = model.Now.LocalDateTime.Date;
+            var groups = historyRows.GroupBy(row => (row.Run.UpdatedAt ?? row.Run.EndedAt ?? row.Run.StartedAt)
+                    ?.LocalDateTime.Date)
+                .Select(day => new HistoryDay(day.Key == today ? "Today" : day.Key == today.AddDays(-1) ? "Yesterday" :
+                    day.Key?.ToString("ddd d MMM") ?? "Unknown date", day)).ToArray();
+            results.ItemsSource = new CollectionViewSource { Source = groups, IsSourceGrouped = true }.View;
         }
 
         void UpdateFacets(IReadOnlyList<HistoryFacet> rows)
@@ -239,8 +325,7 @@ internal sealed partial class MainWindow
             source.Children.Add(actions);
         }
         DetailBody.Children.Add(Card(source));
-        DetailSplit.IsPaneOpen = true;
-        DetailClose.Focus(FocusState.Programmatic);
+        ShowDetail();
 
         void AddAmount(string label, string amount, string style = "Body")
         {
@@ -262,7 +347,7 @@ internal sealed partial class MainWindow
             }
             catch (Exception error) when (LiveViewModel.IsReadError(error)) { }
         }
-        if (version != detailVersion || !DetailSplit.IsPaneOpen) return;
+        if (version != detailVersion || !DetailIsOpen) return;
         if (run.ParentId is { } parentId) AddRelated("Parent", parentId);
         foreach (string id in run.Children.Concat(lookup.Values.Where(item => item.ParentId == run.Id).Select(item => item.Id)).Distinct())
             AddRelated("Child", id);
@@ -286,12 +371,20 @@ internal sealed partial class MainWindow
     private static Grid KeyValueGrid()
     {
         var grid = Columns(new GridLength(130), Star);
-        grid.RowSpacing = 6;
+        grid.RowSpacing = 4;
         return grid;
     }
 
     private void AddField(Grid grid, string label, FrameworkElement value)
     {
+        if (grid.RowDefinitions.Count > 0)
+        {
+            var divider = Divider();
+            Grid.SetRow(divider, grid.RowDefinitions.Count);
+            Grid.SetColumnSpan(divider, 2);
+            grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            grid.Children.Add(divider);
+        }
         int row = grid.RowDefinitions.Count;
         grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
         var name = Secondary(label);
