@@ -14,6 +14,7 @@ except ImportError:
 
 _CALLS = ("function_call", "custom_tool_call", "local_shell_call")
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE)
+_COMPANION_PREFIX = "Codex Companion Task:"
 
 
 def _usage(agg, payload, stamp):
@@ -111,6 +112,8 @@ def collect(ctx):
         return SourceResult()
     result = SourceResult(status="ok", extra={"skipped_zst": 0, "damaged_zst": 0, "parse_errors": 0})
     zstd_errors = (EOFError, getattr(zstd, "ZstdError", EOFError))
+    damaged_archives = ctx.state.codex_archive_errors
+    ctx.state.codex_archive_errors = {}
     names = {}
     index = home / "session_index.jsonl"
     try:
@@ -129,6 +132,14 @@ def collect(ctx):
             continue
         if (not compressed and path.suffix != ".jsonl") or stat.st_mtime < ctx.cutoff.timestamp():
             continue
+        if compressed:
+            mark = (stat.st_size, stat.st_mtime_ns)
+            cached_error = damaged_archives.get(path)
+            if cached_error and cached_error[0] == mark:
+                ctx.state.codex_archive_errors[path] = cached_error
+                ctx.errors.append(f"codex file: {cached_error[1]}")
+                result.extra["damaged_zst"] += 1
+                continue
         try:
             agg = ctx.state.scan(path, stat, "codex", _parse,
                                     zstd.open if compressed else binary_open, compressed=compressed)
@@ -147,6 +158,9 @@ def collect(ctx):
                 status = "failed"
             run = make_run(ctx, path, stat, agg, native, status, detail, title=names.get(native, ""),
                            ended=agg.get("turn_ended") if not agg.get("open_turns") else None)
+            if native not in names and run.task_excerpt.startswith(_COMPANION_PREFIX):
+                run.title = (excerpt(run.task_excerpt.removeprefix(_COMPANION_PREFIX).strip(), 80)
+                             or excerpt(native, 120))
             append_run(ctx, result, run, agg)
             sample = agg.get("limits")
             if sample and (latest is None or local_time(sample["as_of"]) > local_time(latest["as_of"])):
@@ -155,6 +169,8 @@ def collect(ctx):
             ctx.errors.append(f"codex file: {type(exc).__name__}")
             if compressed and isinstance(exc, (*zstd_errors, OSError)):
                 result.extra["damaged_zst"] += 1
+                if isinstance(exc, zstd_errors):
+                    ctx.state.codex_archive_errors[path] = (mark, type(exc).__name__)
                 log_exception(ctx.logger or getLogger(__name__), f"codex archive {path.name}", exc)
     if latest:
         result.limits = dict(latest, machine=ctx.config.machine)

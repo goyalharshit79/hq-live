@@ -107,11 +107,17 @@ def test_bad_codex_archive_does_not_drop_other_runs_or_limits(config, monkeypatc
     jsonl(root / "rollout-ok.jsonl", [meta, count])
     jsonl(root / "rollout-bad.jsonl.zst", [])
 
-    def damaged(_):
+    opened = []
+
+    def damaged(path):
+        opened.append(path)
         raise failure("sensitive")
 
     monkeypatch.setattr(codex, "zstd", SimpleNamespace(open=damaged, ZstdError=ZstdError))
-    heartbeat, _ = collect(config)
+    state = State(config)
+    collect(config, state)
+    heartbeat, _ = collect(config, state)
+    assert len(opened) == 1
     snapshot = json.loads((config.data / "agents-A.json").read_bytes())
     assert heartbeat["sources"]["codex"].startswith("error:")
     assert heartbeat["damaged_zst"] == 1
@@ -120,6 +126,31 @@ def test_bad_codex_archive_does_not_drop_other_runs_or_limits(config, monkeypatc
     log = (config.data / "logs" / "collector-A.log").read_text(encoding="utf-8")
     assert "rollout-bad.jsonl.zst" in log and failure.__name__ in log
     assert "sensitive" not in log
+
+
+def test_codex_archive_cache_and_companion_title(config, monkeypatch):
+    path = config.codex_home / "sessions" / "2026" / "01" / "02" / "rollout-test.jsonl.zst"
+    rows = records("codex.jsonl")
+    stamp(rows, local_time())
+    rows[3]["payload"]["message"] = "  Codex Companion Task:  Inspect logs  "
+    jsonl(path, rows)
+    opened = []
+
+    def open_archive(path):
+        opened.append(path)
+        return binary_open(path)
+
+    monkeypatch.setattr(codex, "zstd", SimpleNamespace(open=open_archive))
+    run_id = "codex:A:" + rows[0]["payload"]["id"]
+    for _ in range(2):
+        run = by_id(collect_snapshot(config))[run_id]
+        assert run["title"] == "Inspect logs"
+        assert run["task_excerpt"] == "Codex Companion Task: Inspect logs"
+    assert opened == [path]
+    rows[3]["payload"]["message"] = "Codex Companion Task:  Recheck the collector"
+    jsonl(path, rows, mode="wb")
+    assert by_id(collect_snapshot(config))[run_id]["title"] == "Recheck the collector"
+    assert opened == [path, path]
 
 
 def test_limits_choose_by_window_not_by_file(config):

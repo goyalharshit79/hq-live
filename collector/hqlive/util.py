@@ -4,6 +4,7 @@ import os
 import re
 from contextlib import contextmanager
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -75,6 +76,18 @@ def pid_alive(pid):
             return True
         except ProcessLookupError:
             return False
+    api = _process_api()
+    handle = api.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return ctypes.get_last_error() == 5  # Access to an existing process denied.
+    try:
+        return api.WaitForSingleObject(handle, 0) == 258  # WAIT_TIMEOUT
+    finally:
+        api.CloseHandle(handle)
+
+
+@cache
+def _process_api():
     from ctypes import wintypes
 
     api = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -83,10 +96,4 @@ def pid_alive(pid):
     api.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
     api.WaitForSingleObject.restype = wintypes.DWORD
     api.CloseHandle.argtypes = (wintypes.HANDLE,)
-    handle = api.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
-    if not handle:
-        return ctypes.get_last_error() == 5  # Access to an existing process denied.
-    try:
-        return api.WaitForSingleObject(handle, 0) == 258  # WAIT_TIMEOUT
-    finally:
-        api.CloseHandle(handle)
+    return api

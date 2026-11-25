@@ -1,3 +1,5 @@
+import os
+from pathlib import Path
 
 from ..source import SourceResult, make_run
 from ..util import excerpt, iso_local, local_time, pid_alive, read_json
@@ -24,12 +26,29 @@ def _tail(path):
 
 def collect(ctx):
     root = ctx.config.jobs_dir
-    if not root.is_dir():
-        return SourceResult()
-    result = SourceResult(status="ok")
-    for path, stat in ctx.files(root.glob("*/meta.json")):
+    try:
+        with os.scandir(root) as entries:
+            paths = [Path(entry.path) / "meta.json" for entry in entries if entry.is_dir()]
+    except (FileNotFoundError, NotADirectoryError):
+        paths = []
+        result = SourceResult()
+    else:
+        result = SourceResult(status="ok")
+    seen = set()
+    cutoff = ctx.cutoff.timestamp()
+    for path in paths:
+        key = str(path)
+        seen.add(key)
         try:
-            data = ctx.state.cached(path, _meta, {}, max_age=True, mtime_only=True)
+            try:
+                stat = path.stat()
+            except FileNotFoundError:
+                seen.discard(key)
+                continue
+            if stat.st_mtime < cutoff:
+                seen.discard(key)
+                continue
+            data = ctx.state.cached(path, _meta, {}, max_age=True, mtime_only=True, stat=stat)
             if not data:
                 continue
             name = data.get("name") or path.parent.name
@@ -59,4 +78,9 @@ def collect(ctx):
             result.runs.append(run)
         except (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError) as exc:
             ctx.errors.append(f"jobs file: {type(exc).__name__}")
+    for key in ctx.state.metadata.keys() - seen:
+        path = Path(key)
+        if path.name == "meta.json" and path.parent.parent == root:
+            del ctx.state.metadata[key]
+            ctx.state.dirty = True
     return result

@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from threading import Event, Thread
 from time import perf_counter
@@ -41,9 +42,15 @@ def collect(config, state=None, logger=None):
     ctx_errors = []
     ctx = Context(config, state, settings(Projects, config.hub_projects_json),
                   settings(Prices, config.data / "prices.json"), now, ctx_errors, logger)
-    state.prune(int(ctx.cutoff.timestamp() * 1_000_000_000))
+    state.prune(int(ctx.cutoff.timestamp() * 1_000_000_000), jobs_dir=config.jobs_dir)
+    source_ms = {}
+
+    def record(name, start):
+        source_ms[name] = round((perf_counter() - start) * 1000, 1)
+
     runs, usage, statuses, limit_data, parse_errors, skipped, damaged = [], [], {}, {}, {}, 0, 0
     for name, source in _SOURCES:
+        source_started = perf_counter()
         error_count = len(ctx.errors)
         try:
             result = source.collect(ctx)
@@ -52,6 +59,8 @@ def collect(config, state=None, logger=None):
             statuses[name] = f"error: {type(exc).__name__}"
             ctx.errors.append(f"{name}: {type(exc).__name__}")
             continue
+        finally:
+            record(name, source_started)
         runs.extend(result.runs)
         usage.extend(result.usage_daily)
         statuses[name] = result.status
@@ -66,35 +75,48 @@ def collect(config, state=None, logger=None):
         skipped += result.extra.get("skipped_zst", 0)
         damaged += result.extra.get("damaged_zst", 0)
     by_id = {run.id: run for run in runs}
+    linked = {}
     for run in runs:
         parent = by_id.get(run.parent_id)
-        if parent and run.id not in parent.children:
-            parent.children.append(run.id)
+        if parent:
+            children = linked.get(id(parent), parent.children)
+            if run.id not in children:
+                linked[id(parent)] = [*children, run.id]
+    if linked:
+        runs = [replace(run, children=linked[id(run)]) if id(run) in linked else run for run in runs]
+    store_started = perf_counter()
     # Persist aggregates independently of the database or snapshot. The next
     # pass can rebuild either from those aggregates if publication fails.
     state.save()
-    totals, recent = store.write_pass(config, now, runs, usage)
+    state.store_cache = store.write_pass(config, now, runs, usage, state.store_cache)
+    record("store", store_started)
+    snapshot_started = perf_counter()
     heartbeat = {
         "last_pass": now.isoformat(timespec="milliseconds"), "version": __version__,
         "sources": statuses, "errors": list(dict.fromkeys(ctx.errors)), "skipped_zst": skipped,
         "damaged_zst": damaged, "parse_errors": parse_errors,
         "run_counts": dict(sorted(Counter(run.tool for run in runs).items())),
+        "source_ms": source_ms,
     }
-    result = snapshot.build(config.machine, now, runs, totals, limit_data, heartbeat)
+    result = snapshot.build(config.machine, now, runs, state.store_cache.totals, limit_data, heartbeat)
     if config.machine == "B":
-        result["usage_daily_recent"] = recent
+        result["usage_daily_recent"] = state.store_cache.recent
+    # The heartbeat must be complete before the atomic snapshot write.
+    record("snapshot", snapshot_started)
     heartbeat["pass_ms"] = round((perf_counter() - started) * 1000, 1)
     if config.machine == "A":
         with pull.publication_lock(config):
             snapshot.write(config.data, config.machine, result)
     else:
         snapshot.write(config.data, config.machine, result)
-    elapsed_ms = round((perf_counter() - started) * 1000, 1)
+    elapsed = (perf_counter() - started) * 1000
     if heartbeat["errors"]:
         logger.warning("%s", "; ".join(heartbeat["errors"]))
-    logger.info("Collected in %.1f ms; runs=%s; parse_errors=%s",
-                elapsed_ms, heartbeat["run_counts"], parse_errors)
-    return heartbeat, elapsed_ms
+    state.pass_count += 1
+    if state.pass_count % 20 == 0 or elapsed > 200:
+        logger.info("Collected in %.1f ms; source_ms=%s; runs=%s; parse_errors=%s",
+                    elapsed, source_ms, heartbeat["run_counts"], parse_errors)
+    return heartbeat, round(elapsed, 1)
 
 
 def _pull_merge(config):

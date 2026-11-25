@@ -4,12 +4,13 @@ import re
 import sqlite3
 from collections import defaultdict
 from contextlib import closing
+from dataclasses import dataclass, replace
 from itertools import chain
 
 from ..models import TOKEN_FIELDS, UsageRow, tokens
 from ..source import SourceResult, make_run
-from ..state import signature
-from ..util import iso_local
+from ..state import sqlite_marks
+from ..util import iso_local, local_time
 
 _JOB = re.compile(r"^([A-Za-z0-9_-]{1,64}) \| ")
 _OVERLAP_MS = 15 * 60 * 1000
@@ -49,11 +50,15 @@ def _index_on(db, table, column):
     return False
 
 
-def _by_ids(db, table, projection, ids):
+def _batches(ids):
     ids = list(ids)
     for start in range(0, len(ids), 500):
         batch = ids[start:start + 500]
-        placeholders = ','.join('?' for _ in batch)
+        yield ','.join('?' for _ in batch), batch
+
+
+def _by_ids(db, table, projection, ids):
+    for placeholders, batch in _batches(ids):
         yield from db.execute(f"SELECT {projection} FROM {table} WHERE id IN ({placeholders})", batch)
 
 
@@ -92,7 +97,7 @@ def _harvest(db, previous, cutoff):
         current[key] = dict(session, messages=dict(old.get("messages", {})),
                             deleted_usage=dict(old.get("deleted_usage", {})),
                             tool_calls=old.get("tool_calls", 0))
-        if (not old or session["time_updated"] != old["time_updated"]
+        if (not old or any(old.get(field) != session[field] for field in _SESSION_FIELDS)
                 or session["time_updated"] >= lower or previous.get("version") != _CACHE_VERSION):
             candidates.add(key)
 
@@ -132,13 +137,14 @@ def _harvest(db, previous, cutoff):
                 candidates.add(key)
     candidates.update(latest.values())
 
-    for key in sorted(candidates):
-        if not updated_index or key not in old_sessions:
-            since = lower if key in old_sessions else cutoff
+    new_sessions = candidates - old_sessions.keys()
+    for keys, since in ((new_sessions, cutoff),
+                        (candidates - new_sessions if not updated_index else (), lower)):
+        for placeholders, batch in _batches(keys):
             consume(db.execute(f"""
                 SELECT {projection_msg} FROM {messages}
-                WHERE session_id = ? AND {updated} >= ?
-            """, (key, since)))
+                WHERE session_id IN ({placeholders}) AND {updated} >= ?
+            """, (*batch, since)))
     cached_ids = {msg_id: key for key in candidates for msg_id in current[key]["messages"]}
     for row in _by_ids(db, messages, "id, session_id", cached_ids):
         if cached_ids.get(row["id"]) == row["session_id"]:
@@ -149,10 +155,15 @@ def _harvest(db, previous, cutoff):
 
     if has_parts:
         for key in candidates:
-            current[key]["tool_calls"] = db.execute("""
-                SELECT COUNT(*) FROM part
-                WHERE session_id = ? AND json_valid(data) AND json_extract(data, '$.type') = 'tool'
-            """, (key,)).fetchone()[0]
+            current[key]["tool_calls"] = 0
+        for placeholders, batch in _batches(candidates):
+            for key, count in db.execute(f"""
+                SELECT session_id, COUNT(*) FROM part
+                WHERE session_id IN ({placeholders})
+                  AND json_valid(data) AND json_extract(data, '$.type') = 'tool'
+                GROUP BY session_id
+            """, batch):
+                current[key]["tool_calls"] = count
     return {"sessions": current, "watermark": watermark, "version": _CACHE_VERSION}
 
 
@@ -214,6 +225,25 @@ def _emit(ctx, path, stat, result, state, cutoff):
         result.runs.append(run)
 
 
+@dataclass
+class _Output:
+    projects: list
+    cutoff_day: int
+    oldest_session: int
+    running_window: int
+    next_status_change: float
+    result: SourceResult
+
+    def at(self, ctx):
+        if self.next_status_change == float("inf"):
+            return self.result
+        return replace(self.result, runs=[
+            replace(run, duration_s=max(0, int((ctx.now - local_time(run.started_at)).total_seconds())))
+            if run.status == "running" else run
+            for run in self.result.runs
+        ])
+
+
 def collect(ctx):
     path = ctx.config.opencode_db
     try:
@@ -221,24 +251,32 @@ def collect(ctx):
     except FileNotFoundError:
         if ctx.state.opencode:
             ctx.state.opencode = {}
+            ctx.state.opencode_output = None
             ctx.state.dirty = True
         return SourceResult()
-    marks = [signature(stat), None]
-    try:
-        marks[1] = signature(path.with_name(path.name + "-wal").stat())
-    except FileNotFoundError:
-        pass
+    marks = sqlite_marks(path, stat)
     prior = ctx.state.opencode
     cutoff = int(ctx.cutoff.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
     session_cutoff = int(ctx.cutoff.timestamp() * 1000)
     same_file = (prior.get("path") == str(path)
                  and prior["marks"][0]["inode_hint"] == marks[0]["inode_hint"])
     current = prior if same_file else {}
-    if current.get("marks") != marks or current.get("version") != _CACHE_VERSION:
+    unchanged = current.get("marks") == marks and current.get("version") == _CACHE_VERSION
+    output = ctx.state.opencode_output
+    if (unchanged and output is not None and output.projects == ctx.projects.paths
+            and output.cutoff_day == cutoff and output.oldest_session >= session_cutoff
+            and output.running_window == ctx.config.running_window_s
+            and ctx.now.timestamp() * 1000 < output.next_status_change):
+        return output.at(ctx)
+    if not unchanged:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
             current = _harvest(db, current, cutoff)
+        after = sqlite_marks(path)
+        # Opening a WAL-mode DB can create an empty WAL even for a read-only pass.
+        if marks[0] == after[0] and marks[1] is None and after[1] and after[1]["size"] == 0:
+            marks = after
         current.update(path=str(path), marks=marks)
     sessions = current["sessions"]
     retained = {}
@@ -254,6 +292,13 @@ def collect(ctx):
         current = dict(current, sessions=retained)
     result = SourceResult(status="ok")
     _emit(ctx, path, stat, result, current, cutoff)
+    next_status_change = min(
+        (local_time(run.updated_at).timestamp() * 1000 + ctx.config.running_window_s * 1000
+         for run in result.runs if run.status == "running"), default=float("inf"))
+    ctx.state.opencode_output = _Output(
+        ctx.projects.paths, cutoff,
+        min((session["time_updated"] for session in retained.values()), default=float("inf")),
+        ctx.config.running_window_s, next_status_change, result)
     if current is not prior:
         ctx.state.opencode = current
         ctx.state.dirty = True

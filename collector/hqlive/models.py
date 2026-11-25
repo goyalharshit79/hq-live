@@ -1,4 +1,4 @@
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 TOKEN_FIELDS = ("input", "output", "cache_read", "cache_write", "reasoning", "total")
 
@@ -40,7 +40,8 @@ class Run:
     source_path: str
 
     def to_dict(self):
-        return asdict(self)
+        return dict(vars(self), models=self.models.copy(), tokens=self.tokens.copy(),
+                    children=self.children.copy())
 
 
 @dataclass

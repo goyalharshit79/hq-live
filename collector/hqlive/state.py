@@ -10,6 +10,17 @@ def signature(stat):
     return dict(size=stat.st_size, mtime=stat.st_mtime_ns, inode_hint=stat.st_ino)
 
 
+def sqlite_marks(path, stat=None):
+    def mark(file):
+        try:
+            return signature(file.stat())
+        except FileNotFoundError:
+            return None
+
+    return [signature(stat) if stat is not None else mark(path),
+            mark(path.with_name(path.name + "-wal"))]
+
+
 def fingerprint(stream, offset):
     stream.seek(0)
     head = sha1(stream.read(min(offset, 4096))).hexdigest()
@@ -31,6 +42,10 @@ class State:
         self.offsets = saved.get("offsets", {})
         self.metadata = saved.get("metadata", {})
         self.opencode = saved.get("opencode", {})
+        self.opencode_output = None
+        self.codex_archive_errors = {}
+        self.store_cache = None
+        self.pass_count = 0
         self.dirty = False
 
     def save(self):
@@ -40,10 +55,11 @@ class State:
                                     "metadata": self.metadata, "opencode": self.opencode})
             self.dirty = False
 
-    def cached(self, path, reader, absent=None, *, owner=None, max_age=False, mtime_only=False):
+    def cached(self, path, reader, absent=None, *, owner=None, max_age=False, mtime_only=False,
+               stat=None):
         key = str(path)
         try:
-            current = signature(path.stat())
+            current = signature(stat if stat is not None else path.stat())
         except FileNotFoundError:
             if key in self.metadata:
                 del self.metadata[key]
@@ -65,7 +81,8 @@ class State:
         current = signature(stat)
         previous = self.offsets.get(key, {})
         offset = previous.get("offset", 0)
-        if all(previous.get(field) == value for field, value in current.items()):
+        fields = ("size", "mtime") if compressed else current.keys()
+        if all(previous.get(field) == current[field] for field in fields):
             return self.runs[key]
         reset = (not previous or compressed or current["size"] < previous["size"]
                  or current["inode_hint"] != previous["inode_hint"]
@@ -98,7 +115,7 @@ class State:
         self.dirty = True
         return aggregate
 
-    def prune(self, cutoff_ns):
+    def prune(self, cutoff_ns, *, jobs_dir=None):
         old = [key for key, mark in self.offsets.items()
                if mark["mtime"] < cutoff_ns and self.runs[key]["tool"] != "codex-index"]
         for key in old:
@@ -117,6 +134,8 @@ class State:
                        and entry["signature"]["mtime"] < cutoff_ns)
             if expired or (owner is not None and owner not in self.offsets):
                 old_metadata.append(key)
+                continue
+            if path.name == "meta.json" and path.parent.parent == jobs_dir:
                 continue
             try:
                 if not path.is_file():

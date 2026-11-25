@@ -1,8 +1,10 @@
 import sqlite3
 from contextlib import closing
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import date, timedelta
 
 from .models import TOKEN_FIELDS
+from .state import sqlite_marks
 from .util import iso_local, local_time
 
 _SCHEMA = """
@@ -34,7 +36,7 @@ _USAGE_KEY = ("run_id", "day", "model")
 
 
 def _upsert_sql(table, columns, key):
-    values = ", ".join(":" + column for column in columns)
+    values = ", ".join("?" for _ in columns)
     updates = ", ".join(f"{column}=excluded.{column}" for column in columns if column not in key)
     change = " OR ".join(f"{table}.{column} IS NOT excluded.{column}"
                          for column in columns if column not in key)
@@ -46,29 +48,100 @@ _UPSERT_RUN = _upsert_sql("runs", _RUN_FIELDS, ("id",))
 _UPSERT_USAGE = _upsert_sql("usage_daily", _USAGE_FIELDS, _USAGE_KEY)
 
 
-def write_pass(config, now, runs, usage):
+@dataclass
+class PassCache:
+    marks: list
+    runs: dict
+    usage: dict
+    oldest_run: str | None
+    prune_day: str
+    today: date
+    totals: dict
+    recent: list
+
+
+def write_pass(config, now, runs, usage, cache):
+    marks = sqlite_marks(config.data / "usage.sqlite")
+    if cache is not None and cache.marks != marks:
+        cache = None
+    cutoff = now - timedelta(days=config.history_days)
+    oldest = iso_local(cutoff.timestamp())
+    run_cutoff = cutoff.isoformat()
+    oldest_day = cutoff.date().isoformat()
+    today = now.date()
+    run_rows = {run.id: _run_values(vars(run)) for run in runs
+                if run.updated_at >= run_cutoff}
+    usage_rows = {(row.run_id, row.day, row.model): _usage_values(vars(row)) for row in usage}
+    changed_runs = [row for key, row in run_rows.items()
+                    if cache is None or row != cache.runs.get(key)]
+    changed_usage = [row for key, row in usage_rows.items()
+                     if cache is None or row != cache.usage.get(key)]
+    known_runs = {run.id for run in runs}
+    removed_usage = [] if cache is None else [
+        key for key in cache.usage.keys() - usage_rows.keys() if key[0] in known_runs]
+    prune = (cache is None or cache.prune_day != oldest_day
+             or (cache.oldest_run is not None and cache.oldest_run < oldest))
+    refresh = (cache is None or cache.today != today or changed_usage or removed_usage
+               or (prune and cache.prune_day != oldest_day))
+    if not (prune or refresh or changed_runs):
+        return cache
+
     with closing(_connect(config)) as db:
-        cutoff = now - timedelta(days=config.history_days)
-        obsolete = {(row.run_id, row.day, row.model) for row in usage}
-        known_runs = {run.id for run in runs}
-        with db:
-            _prune(db, cutoff)
-            previous = db.execute(
-                "SELECT run_id, day, model FROM usage_daily WHERE machine = ?", (config.machine,))
-            db.executemany("DELETE FROM usage_daily WHERE run_id = ? AND day = ? AND model = ?",
-                           (key for key in previous.fetchall()
-                            if key[0] in known_runs and key not in obsolete))
-            db.executemany(_UPSERT_RUN, (dict(vars(run), **run.tokens) for run in runs
-                                        if run.updated_at >= cutoff.isoformat()))
-            db.executemany(_UPSERT_USAGE, (vars(row) for row in usage))
-        today = now.date()
-        totals = _summary(db, today)
-        recent = db.execute(
-            "SELECT * FROM usage_daily WHERE machine = ? AND day >= ? AND day <= ?",
-            (config.machine, (today - timedelta(days=1)).isoformat(), today.isoformat()),
-        ) if config.machine == "B" else None
-        return totals, ([dict(zip(_USAGE_FIELDS, row, strict=True)) for row in recent]
-                        if recent is not None else [])
+        version = db.execute("PRAGMA data_version").fetchone()
+        if cache is None:
+            previous = {key: None for key in db.execute(
+                "SELECT run_id, day, model FROM usage_daily WHERE machine = ?", (config.machine,))}
+            removed_usage = [key for key in previous if key[0] in known_runs and key not in usage_rows]
+        else:
+            previous = cache.usage
+        if prune or changed_runs or changed_usage or removed_usage:
+            with db:
+                if prune:
+                    _prune(db, cutoff)
+                if removed_usage:
+                    db.executemany("DELETE FROM usage_daily WHERE run_id = ? AND day = ? AND model = ?",
+                                   removed_usage)
+                if changed_runs:
+                    db.executemany(_UPSERT_RUN, changed_runs)
+                if changed_usage:
+                    db.executemany(_UPSERT_USAGE, changed_usage)
+        oldest_run = db.execute("SELECT MIN(updated_at) FROM runs").fetchone()[0]
+        if refresh:
+            totals = _summary(db, today)
+            recent = _recent_usage(db, config.machine, today)
+        else:
+            totals, recent = cache.totals, cache.recent
+        # A pull/merge can import worker rows on A while a pass is in progress.
+        # Pick up concurrent commits on the next pass rather than caching this view.
+        marks_during_read = sqlite_marks(config.data / "usage.sqlite")
+        stable = db.execute("PRAGMA data_version").fetchone() == version
+    marks = sqlite_marks(config.data / "usage.sqlite")
+    # Closing the last connection can checkpoint and remove the WAL.
+    if marks != marks_during_read and marks[1] is not None:
+        stable = False
+    retained_usage = {key: row for key, row in previous.items()
+                      if key[0] not in known_runs and key[1] >= oldest_day}
+    retained_usage.update(usage_rows)
+    return PassCache(marks if stable else [], run_rows, retained_usage, oldest_run, oldest_day,
+                     today, totals, recent)
+
+
+def _run_values(run):
+    return tuple(run["tokens"][field] if field in TOKEN_FIELDS else run[field]
+                 for field in _RUN_FIELDS)
+
+
+def _usage_values(row):
+    return tuple(row[field] for field in _USAGE_FIELDS)
+
+
+def _recent_usage(db, machine, today):
+    if machine != "B":
+        return []
+    rows = db.execute(
+        "SELECT * FROM usage_daily WHERE machine = ? AND day >= ? AND day <= ?",
+        (machine, (today - timedelta(days=1)).isoformat(), today.isoformat()))
+    return [dict(zip(_USAGE_FIELDS, row, strict=True)) for row in rows]
 
 
 def _connect(config):
@@ -106,7 +179,7 @@ def _prune(db, cutoff):
 
 def _import_worker(db, worker, runs, cutoff):
     oldest = iso_local(cutoff.timestamp())
-    db.executemany(_UPSERT_RUN, (dict(run, **run["tokens"]) for run in runs if run["updated_at"] >= oldest))
+    db.executemany(_UPSERT_RUN, (_run_values(run) for run in runs if run["updated_at"] >= oldest))
     if "usage_daily_recent" in worker:
         # The two exported days are complete. Replace that range so a
         # source correction can also remove a formerly exported row.
@@ -114,7 +187,8 @@ def _import_worker(db, worker, runs, cutoff):
         before = (day - timedelta(days=1)).isoformat()
         db.execute("DELETE FROM usage_daily WHERE machine = 'B' AND day BETWEEN ? AND ?",
                    (before, day.isoformat()))
-        db.executemany(_UPSERT_USAGE, (row for row in worker["usage_daily_recent"]
+        db.executemany(_UPSERT_USAGE, (_usage_values(row)
+                                       for row in worker["usage_daily_recent"]
                                        if row["day"] >= cutoff.date().isoformat()))
 
 
