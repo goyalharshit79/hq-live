@@ -38,6 +38,7 @@ class Run:
     task_excerpt: str
     report_excerpt: str
     source_path: str
+    idle_since: str | None = None
 
     def to_dict(self):
         return dict(vars(self), models=self.models.copy(), tokens=self.tokens.copy(),

@@ -144,22 +144,57 @@ def test_claude_incremental_partial_and_truncation(config, monkeypatch):
         assert db.execute("PRAGMA user_version").fetchone() == (1,)
 
 
-def test_claude_live_and_permission(config, monkeypatch):
+@pytest.mark.parametrize("live_status,permissions,age,expected", [
+    ("idle", False, 3, ("done", "idle")),
+    ("idle", False, 1, ("waiting", "idle")),
+    ("busy", False, 3, ("running", "busy")),
+    ("busy", True, 1, ("waiting", "permissions")),
+    ("busy", True, 3, ("done", "idle")),
+])
+def test_claude_live_and_permission(config, monkeypatch, live_status, permissions, age, expected):
     human, call, _, _ = records("claude.jsonl")
-    parent, _, pid, _ = claude_paths(config, human)
-    stamp([human, call], local_time())
-    jsonl(parent, [human, call])
+    parent, _, run_id, _ = claude_paths(config, human)
+    now = local_time()
+    last_activity = now - timedelta(hours=age)
+    stamp([human, call], last_activity - timedelta(minutes=1) if permissions else last_activity)
+    rows = [human, call]
+    if permissions:
+        rows.append({"type": "attachment", "timestamp": last_activity.isoformat(),
+                     "attachment": {"type": "command_permissions"}})
+    rows.append({"type": "custom-title", "timestamp": now.isoformat(), "title": "Renamed"})
+    jsonl(parent, rows)
     live, = records("claude-session.json")
-    live["updatedAt"] = int(local_time().timestamp() * 1000)
+    live["status"] = live_status
+    live["updatedAt"] = live["statusUpdatedAt"] = int(now.timestamp() * 1000)
     sidecar = config.claude_home / "sessions" / "42.json"
     monkeypatch.setattr(claude, "pid_alive", lambda pid: pid == 42)
     write_json(sidecar, live)
-    assert by_id(collect_snapshot(config))[pid]["status"] == "waiting"
-    live["status"] = "busy"
-    write_json(sidecar, live)
-    assert by_id(collect_snapshot(config))[pid]["status"] == "running"
-    jsonl(parent, [{"type": "attachment", "attachment": {"type": "command_permissions"}}])
-    assert by_id(collect_snapshot(config))[pid]["status_detail"] == "permissions"
+
+    data = collect_snapshot(config)
+    assert data["schema"] == 1
+    run = by_id(data)[run_id]
+    assert (run["status"], run["status_detail"]) == expected
+    activity_iso = iso_local(last_activity.isoformat())
+    assert run["updated_at"] == activity_iso
+    assert run["idle_since"] == (None if expected[0] == "running" else activity_iso)
+
+
+def test_claude_refreshes_legacy_activity_checkpoint(config):
+    human, _, _, _ = records("claude.jsonl")
+    parent, _, run_id, _ = claude_paths(config, human)
+    now = local_time()
+    stamp([human], now - timedelta(hours=3))
+    jsonl(parent, [human, {"type": "system", "timestamp": now.isoformat()}])
+    collect_snapshot(config)
+
+    state_path = config.data / "state" / "runs-A.json"
+    state = json.loads(state_path.read_bytes())
+    state["offsets"][str(parent)].pop("parser_version")
+    state["runs"][str(parent)]["updated"] = iso_local(now.isoformat())
+    write_json(state_path, state)
+
+    run = by_id(collect_snapshot(config))[run_id]
+    assert run["updated_at"] == iso_local(human["timestamp"])
 
 
 def test_codex_cumulative_turns_and_excerpts(config, monkeypatch):

@@ -76,15 +76,16 @@ class State:
         self.dirty = True
         return value
 
-    def scan(self, path, stat, tool, parser, opener, *, compressed=False):
+    def scan(self, path, stat, tool, parser, opener, *, compressed=False, parser_version=None):
         key = str(path)
         current = signature(stat)
         previous = self.offsets.get(key, {})
         offset = previous.get("offset", 0)
         fields = ("size", "mtime") if compressed else current.keys()
-        if all(previous.get(field) == current[field] for field in fields):
+        version_changed = previous.get("parser_version") != parser_version
+        if not version_changed and all(previous.get(field) == current[field] for field in fields):
             return self.runs[key]
-        reset = (not previous or compressed or current["size"] < previous["size"]
+        reset = (not previous or version_changed or compressed or current["size"] < previous["size"]
                  or current["inode_hint"] != previous["inode_hint"]
                  or (current["size"] == previous["size"] and offset == current["size"]))
         with opener(path) as stream:
@@ -108,6 +109,8 @@ class State:
                 except (ValueError, TypeError, AttributeError, OverflowError, KeyError):
                     aggregate["parse_errors"] += 1
             mark = dict(current, offset=offset)
+            if parser_version is not None:
+                mark["parser_version"] = parser_version
             if not compressed:
                 mark["fingerprint"] = fingerprint(stream, offset)
         self.runs[key] = aggregate

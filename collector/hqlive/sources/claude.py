@@ -6,6 +6,8 @@ from ..state import binary_open, json_record
 from ..util import excerpt, local_time, pid_alive, read_json
 
 _TYPES = ("assistant", "user", "attachment", "system", "custom-title", "agent-name")
+_ACTIVITY_TYPES = ("assistant", "user", "attachment")
+_PARSER_VERSION = 1  # Older checkpoints counted metadata timestamps as activity.
 _JSON_TOKENS = re.compile(rb'"(?:[^"\\]++|\\.)*+"|[\[\]{}:,]')
 _TAGS = {
     name: re.compile(r"<" + name + r"\s*>(.*?)</" + name + r"\s*>", re.DOTALL | re.IGNORECASE)
@@ -99,7 +101,7 @@ def _parse(agg, raw):
     kind = line.get("type")
     if kind not in _TYPES:
         return
-    stamp = track_time(agg, line.get("timestamp"))
+    stamp = track_time(agg, line.get("timestamp")) if kind in _ACTIVITY_TYPES else None
     for src, dest in (("cwd", "cwd"), ("gitBranch", "branch"), ("entrypoint", "entrypoint")):
         if line.get(src):
             agg[dest] = line[src]
@@ -128,7 +130,7 @@ def _parse(agg, raw):
 
 def _live_fields(path):
     data = read_json(path, {})
-    fields = ("sessionId", "status", "updatedAt", "statusUpdatedAt", "cwd", "entrypoint")
+    fields = ("sessionId", "status", "updatedAt", "cwd", "entrypoint")
     return {key: data[key] for key in fields if key in data}
 
 
@@ -157,16 +159,15 @@ def _meta(path):
 def _status(ctx, stat, agg, live, notice):
     if notice:
         return ("done" if notice[0] == "completed" else "failed"), notice[0]
-    if agg.get("permissions"):
-        return "waiting", "permissions"
-    if live.get("status") == "busy":
-        return "running", "busy"
-    if live.get("status") == "idle":
-        last = max(local_time(agg.get("updated") or stat.st_mtime),
-                   local_time(live.get("statusUpdatedAt") or live.get("updatedAt") or stat.st_mtime))
-        if (ctx.now - last).total_seconds() < ctx.config.waiting_max_idle_s:
-            return "waiting", "idle"
+    live_status = live.get("status")
+    permissions = agg.get("permissions")
+    if permissions or live_status == "idle":
+        last = agg.get("updated")
+        if last and (ctx.now - local_time(last)).total_seconds() < ctx.config.waiting_max_idle_s:
+            return "waiting", "permissions" if permissions else "idle"
         return "done", "idle"
+    if live_status == "busy":
+        return "running", "busy"
     if agg.get("error"):
         return "failed", "error: API"
     if agg.get("stop") == "end_turn":
@@ -186,7 +187,8 @@ def collect(ctx):
     for pattern in ("*/*.jsonl", "*/*/subagents/agent-*.jsonl"):
         for path, stat in ctx.files(root.glob(pattern)):
             try:
-                agg = ctx.state.scan(path, stat, "claude", _parse, binary_open)
+                agg = ctx.state.scan(path, stat, "claude", _parse, binary_open,
+                                     parser_version=_PARSER_VERSION)
                 by_path[path] = _run(ctx, result, path, stat, agg, live, by_path)
             except (OSError, ValueError, TypeError, AttributeError) as exc:
                 ctx.errors.append(f"claude file: {type(exc).__name__}")
