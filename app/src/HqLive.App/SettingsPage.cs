@@ -45,12 +45,12 @@ internal sealed partial class MainWindow
         var settings = model.Settings;
         var interval = Numeric(Name(new NumberBox
         {
-            Header = "Refresh interval (seconds)", Value = settings.RefreshIntervalSeconds,
-            Minimum = 1, Maximum = 3600, SmallChange = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline
+            Value = settings.RefreshIntervalSeconds, Width = 140,
+            Minimum = 1, Maximum = 3600, SmallChange = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
         }, "Refresh interval in seconds"));
         var data = Edit("Data folder", settings.DataFolder);
         var hub = Edit("Hub folder", settings.HubFolder);
-        var theme = Name(new ComboBox { Header = "Theme", ItemsSource = Enum.GetNames<AppTheme>(), SelectedIndex = (int)settings.Theme }, "Theme");
+        var theme = Name(new ComboBox { ItemsSource = Enum.GetNames<AppTheme>(), SelectedIndex = (int)settings.Theme }, "Theme");
         var start = Toggle("Start with Windows", settings.StartWithWindows);
         var finished = Toggle("Agent finished", settings.NotifyFinished);
         var failed = Toggle("Agent failed", settings.NotifyFailed);
@@ -80,7 +80,7 @@ internal sealed partial class MainWindow
             {
                 await model.UpdateSettingsAsync(current => candidate with
                 {
-                    PillX = current.PillX, PillY = current.PillY,
+                    PillX = current.PillX, PillY = current.PillY, MainWindow = current.MainWindow,
                     NotifiedLimit60Reset = current.NotifiedLimit60Reset, NotifiedLimit85Reset = current.NotifiedLimit85Reset,
                     PauseNotifications = paused.IsOn != settings.PauseNotifications ? paused.IsOn : current.PauseNotifications
                 });
@@ -133,13 +133,27 @@ internal sealed partial class MainWindow
 
         collectorMessage = Text("");
         var body = Stack(Text("Settings", "Title"),
-            Card(Stack(Text("Appearance and refresh", "Subtitle"), theme, interval, start)),
-            Card(Stack(Text("Folders", "Subtitle"), data, hub,
-                ActionButton("Open data folder", () => OpenExplorer(model.Settings.DataFolder)))),
-            Card(Stack(Text("Notifications", "Subtitle"), finished, failed, limit60, limit85, offline, paused)),
+            SettingsGroup("Appearance and refresh",
+                SettingsRow("Theme", "Choose a light or dark theme, or follow Windows.", theme),
+                SettingsRow("Refresh interval", "Seconds between automatic refreshes.", interval),
+                SettingsRow("Start with Windows", "Start HQ Live in the tray when you sign in.", start)),
+            SettingsGroup("Folders",
+                SettingsRow("Data folder", "Collector data and run history.", data),
+                SettingsRow("Hub folder", "Project and office data.", hub),
+                SettingsRow("Open data folder", "Browse the collector files in Explorer.",
+                    ActionButton("Open folder", () => OpenExplorer(model.Settings.DataFolder), "Open data folder"))),
+            SettingsGroup("Notifications",
+                SettingsRow("Agent finished", "Notify when a run completes.", finished),
+                SettingsRow("Agent failed", "Notify when a run fails.", failed),
+                SettingsRow("5-hour limit reaches 60%", "Show the Codex handoff reminder.", limit60),
+                SettingsRow("5-hour limit reaches 85%", "Warn when the limit is close.", limit85),
+                SettingsRow("Laptop B went offline", "Notify when the worker disconnects.", offline),
+                SettingsRow("Pause notifications", "Temporarily silence all notifications.", paused)),
             save, settingsStatus,
-            Card(Stack(Text("Collector configuration", "Subtitle"), host, configSave, hostStatus)),
-            Card(Stack(Text("Token prices", "Subtitle"), prices, priceButtons, priceStatus)),
+            SettingsGroup("Collector configuration",
+                SettingsRow("Laptop B host", "Hostname used to reach the worker.", Stack(host, configSave, hostStatus))),
+            SettingsGroup("Token prices",
+                SettingsRow("Prices JSON", "Edit the rates used for cost estimates.", Stack(prices, priceButtons, priceStatus))),
             Card(Stack(Text("Collector status", "Subtitle"), collectorMessage, Text(CollectorCommand),
                 ActionButton("Copy start command", () => Copy(CollectorCommand)))));
         _ = RunAction(configSave, hostStatus, async () =>
@@ -183,11 +197,35 @@ internal sealed partial class MainWindow
         collectorMessage.Text = state;
     }
 
+    private Border SettingsRow(string label, string description, FrameworkElement control)
+    {
+        var layout = Columns(Star, GridLength.Auto, 14);
+        var descriptionText = SingleLine(Secondary(description));
+        ToolTipService.SetToolTip(descriptionText, description);
+        var text = Stack(Text(label, "BodyStrong"), descriptionText);
+        text.Spacing = 3;
+        text.VerticalAlignment = VerticalAlignment.Center;
+        layout.Children.Add(text);
+        control.MaxWidth = 280;
+        control.HorizontalAlignment = HorizontalAlignment.Right;
+        control.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(control, 1);
+        layout.Children.Add(control);
+        return Card(layout, new Thickness(14, 8, 14, 8));
+    }
+
+    private static StackPanel SettingsGroup(string heading, params UIElement[] rows)
+    {
+        var section = Stack(Text(heading, "Subtitle"));
+        foreach (var row in rows) section.Children.Add(row);
+        return section;
+    }
+
     private static TextBox Edit(string label, string value) =>
-        Numeric(Name(new TextBox { Header = label, Text = value }, label));
+        Numeric(Name(new TextBox { Text = value, Width = 280 }, label));
 
     private static ToggleSwitch Toggle(string label, bool value) =>
-        Numeric(Name(new ToggleSwitch { Header = label, IsOn = value }, label));
+        Name(new ToggleSwitch { IsOn = value }, label);
 
     private static T Numeric<T>(T control) where T : DependencyObject
     {

@@ -4,7 +4,7 @@
   <Window.SystemBackdrop>
     <MicaBackdrop Kind="BaseAlt"/>
   </Window.SystemBackdrop>
-  <Grid x:Name="Root" Background="Transparent">
+  <Grid x:Name="Root" KeyboardAcceleratorPlacementMode="Hidden" Background="Transparent">
     <Grid.RowDefinitions>
       <RowDefinition Height="44"/>
       <RowDefinition Height="*"/>
@@ -16,13 +16,33 @@
       </StackPanel>
     </Grid>
     <SplitView x:Name="DetailSplit" Grid.Row="1" PanePlacement="Right" DisplayMode="Overlay"
-               OpenPaneLength="410" PaneBackground="{ThemeResource CardGlass}">
+               OpenPaneLength="460" PaneBackground="{ThemeResource CardGlass}">
       <SplitView.Pane>
         <Border x:Name="DetailEdge" BorderBrush="{ThemeResource EdgeBrush}" BorderThickness="1,1,0,0" CornerRadius="12,0,0,0">
           <Border BorderBrush="{ThemeResource HighlightBrush}" BorderThickness="0,1,0,0">
-            <ScrollViewer x:Name="DetailScroll" AutomationProperties.Name="Run details">
-              <StackPanel x:Name="DetailBody" Spacing="12" Padding="20"/>
-            </ScrollViewer>
+            <Grid RowSpacing="8">
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+              </Grid.RowDefinitions>
+              <Grid Margin="20,14,14,0" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="DetailTitle" Style="{ThemeResource SubtitleTextBlockStyle}"
+                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center"/>
+                <Button x:Name="DetailClose" Grid.Column="1" Width="36" Height="36" Padding="0"
+                        VerticalAlignment="Top" AutomationProperties.Name="Close details"
+                        ToolTipService.ToolTip="Close details">
+                  <FontIcon FontFamily="Segoe Fluent Icons" Glyph="&#xE711;" FontSize="14"/>
+                </Button>
+              </Grid>
+              <ScrollViewer x:Name="DetailScroll" Grid.Row="1" AutomationProperties.Name="Run details">
+                <StackPanel x:Name="DetailBody" Spacing="12" Padding="20,4,20,20"/>
+              </ScrollViewer>
+            </Grid>
           </Border>
         </Border>
       </SplitView.Pane>

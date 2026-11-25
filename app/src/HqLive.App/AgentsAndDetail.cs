@@ -181,40 +181,73 @@ internal sealed partial class MainWindow
         detailRun = run;
         DetailBody.Children.Clear();
         DetailScroll.ChangeView(null, 0, null, true);
-        var close = ActionButton("Close", () => DetailSplit.IsPaneOpen = false, "Close run details");
-        DetailBody.Children.Add(close);
-        DetailBody.Children.Add(Text(run.DisplayTitle, "Title"));
-        DetailBody.Children.Add(Stack(Text("ID", "BodyStrong"), Text(run.Id, mono: true),
-            ActionButton("Copy ID", () => Copy(run.Id))));
-        DetailBody.Children.Add(Card(Stack(
-            Text("Run", "Subtitle"),
-            Field("Tool", run.Tool is null ? null : ToolName(run.Tool)), Field("Kind", run.Kind), Field("Machine", run.Machine),
-            Field("Status", string.Join(" · ", new[] { run.Status, run.StatusDetail }.Where(value => value is not null))),
-            Field("Project", run.Project), Field("Working directory", run.Cwd, mono: true), Field("Branch", run.Branch),
-            Field("Models", run.Models.Count > 0 ? string.Join(", ", run.Models) : run.Model),
-            Field("Effort", run.Effort), Field("Entrypoint", run.Entrypoint),
-            Field("Started", FullTime(run.StartedAt)), Field("Ended", FullTime(run.EndedAt)),
-            Stack(Text("Duration", "Caption"), detailElapsed = Text(DurationFor(run))))));
+        DetailTitle.Text = run.DisplayTitle;
+        var idValue = Columns(Star, GridLength.Auto, 4);
+        idValue.Children.Add(Selectable(run.Id, mono: true));
+        var copyId = Name(new Button
+        {
+            Content = new FontIcon { FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Segoe Fluent Icons"), Glyph = "\uE8C8", FontSize = 14 },
+            Width = 32, Height = 32, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Top
+        }, "Copy ID");
+        ToolTipService.SetToolTip(copyId, "Copy ID");
+        copyId.Click += (_, _) => Copy(run.Id);
+        Grid.SetColumn(copyId, 1);
+        idValue.Children.Add(copyId);
+
+        var runFields = KeyValueGrid();
+        AddField(runFields, "ID", idValue);
+        AddField(runFields, "Tool", Selectable(run.Tool is null ? null : ToolName(run.Tool)));
+        AddField(runFields, "Kind", Selectable(run.Kind));
+        AddField(runFields, "Machine", Selectable(run.Machine));
+        AddField(runFields, "Status", Selectable(Join(run.Status, run.StatusDetail)));
+        AddField(runFields, "Project", Selectable(run.Project));
+        AddField(runFields, "Working directory", Selectable(run.Cwd, mono: true));
+        AddField(runFields, "Branch", Selectable(run.Branch));
+        AddField(runFields, "Models", Selectable(run.Models.Count > 0 ? string.Join(", ", run.Models) : run.Model));
+        AddField(runFields, "Effort", Selectable(run.Effort));
+        AddField(runFields, "Entrypoint", Selectable(run.Entrypoint));
+        AddField(runFields, "Tool calls", Selectable(run.ToolCalls.ToString("N0")));
+        DetailBody.Children.Add(Card(Stack(Text("Run", "Subtitle"), runFields)));
+
+        var timing = KeyValueGrid();
+        AddField(timing, "Started", Selectable(FullTime(run.StartedAt)));
+        AddField(timing, "Ended", Selectable(FullTime(run.EndedAt)));
+        AddField(timing, "Duration", detailElapsed = Selectable(DurationFor(run)));
+        DetailBody.Children.Add(Card(Stack(Text("Timing", "Subtitle"), timing)));
+
         var tokens = run.Tokens;
-        DetailBody.Children.Add(Card(Stack(Text("Usage", "Subtitle"), Field("Input", tokens.Input.ToString("N0")),
-            Field("Output", tokens.Output.ToString("N0")), Field("Cache read", tokens.CacheRead.ToString("N0")),
-            Field("Cache write", tokens.CacheWrite.ToString("N0")), Field("Reasoning", tokens.Reasoning.ToString("N0")),
-            Field("Total tokens", tokens.Total.ToString("N0")), Field("Cost estimate", Formatters.Cost(run.CostUsd)),
-            Field("Tool calls", run.ToolCalls.ToString("N0")))));
-        var relationships = Stack(Text("Related runs", "Subtitle"));
+        var usage = KeyValueGrid();
+        AddAmount("Input", tokens.Input.ToString("N0"));
+        AddAmount("Output", tokens.Output.ToString("N0"));
+        AddAmount("Cache read", tokens.CacheRead.ToString("N0"));
+        AddAmount("Cache write", tokens.CacheWrite.ToString("N0"));
+        AddAmount("Reasoning", tokens.Reasoning.ToString("N0"));
+        AddAmount("Total", tokens.Total.ToString("N0"), "BodyStrong");
+        AddAmount("Cost estimate", Formatters.Cost(run.CostUsd));
+        DetailBody.Children.Add(Card(Stack(Text("Tokens", "Subtitle"), usage)));
+
+        var relationships = Stack(Text("Agent tree", "Subtitle"));
         DetailBody.Children.Add(Card(relationships));
-        DetailBody.Children.Add(Card(Stack(Text("Task excerpt", "Subtitle"), Text(run.TaskExcerpt))));
-        DetailBody.Children.Add(Card(Stack(Text("Report excerpt", "Subtitle"), Text(run.ReportExcerpt))));
-        var source = Stack(Text("Source file", "Subtitle"), Text(run.SourcePath, mono: true));
+        DetailBody.Children.Add(Card(Stack(Text("Task excerpt", "Subtitle"), Selectable(run.TaskExcerpt))));
+        DetailBody.Children.Add(Card(Stack(Text("Final report excerpt", "Subtitle"), Selectable(run.ReportExcerpt))));
+        var source = Stack(Text("Source file", "Subtitle"), Selectable(run.SourcePath, mono: true));
         if (!string.IsNullOrWhiteSpace(run.SourcePath))
         {
-            source.Children.Add(ActionButton("Copy path", () => Copy(run.SourcePath)));
-            source.Children.Add(ActionButton("Open folder", () => OpenExplorer(run.SourcePath, selectFile: true), "Open source folder"));
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            actions.Children.Add(ActionButton("Copy", () => Copy(run.SourcePath), "Copy source path"));
+            actions.Children.Add(ActionButton("Open folder", () => OpenExplorer(run.SourcePath, selectFile: true), "Open source folder"));
+            source.Children.Add(actions);
         }
         DetailBody.Children.Add(Card(source));
         DetailSplit.IsPaneOpen = true;
-        close.Loaded += (_, _) => close.Focus(FocusState.Programmatic);
-        close.Focus(FocusState.Programmatic);
+        DetailClose.Focus(FocusState.Programmatic);
+
+        void AddAmount(string label, string amount, string style = "Body")
+        {
+            var value = Selectable(amount, style);
+            value.TextAlignment = TextAlignment.Right;
+            AddField(usage, label, value);
+        }
 
         var lookup = new Dictionary<string, Run>();
         foreach (var item in model.Snapshot?.Runs ?? []) lookup.TryAdd(item.Id, item);
@@ -238,14 +271,44 @@ internal sealed partial class MainWindow
         void AddRelated(string relation, string id)
         {
             if (lookup.GetValueOrDefault(id) is { } target)
-                relationships.Children.Add(ActionButton($"{relation} · {target.DisplayTitle}", () => OpenDetail(target)));
+            {
+                string label = $"{relation} · {target.DisplayTitle}";
+                var link = ActionButton(label, () => OpenDetail(target));
+                link.Content = Text(label);
+                link.HorizontalAlignment = HorizontalAlignment.Stretch;
+                relationships.Children.Add(link);
+            }
             else
-                relationships.Children.Add(Stack(Text(relation, "Caption"), Text(id, mono: true)));
+                relationships.Children.Add(Stack(Secondary(relation), Selectable(id, mono: true)));
         }
     }
 
-    private static UIElement Field(string label, string? value, bool mono = false) =>
-        Stack(Text(label, "Caption"), Text(string.IsNullOrEmpty(value) ? "—" : value, mono: mono));
+    private static Grid KeyValueGrid()
+    {
+        var grid = Columns(new GridLength(130), Star);
+        grid.RowSpacing = 6;
+        return grid;
+    }
+
+    private void AddField(Grid grid, string label, FrameworkElement value)
+    {
+        int row = grid.RowDefinitions.Count;
+        grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        var name = Secondary(label);
+        name.Margin = new Thickness(0, 2, 0, 0);
+        Grid.SetRow(name, row);
+        Grid.SetRow(value, row);
+        Grid.SetColumn(value, 1);
+        grid.Children.Add(name);
+        grid.Children.Add(value);
+    }
+
+    private static TextBlock Selectable(string? value, string style = "Body", bool mono = false)
+    {
+        var text = Text(string.IsNullOrWhiteSpace(value) ? "—" : value, style, mono);
+        text.IsTextSelectionEnabled = true;
+        return text;
+    }
 
     private static string? FullTime(DateTimeOffset? date) => date?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz");
 }

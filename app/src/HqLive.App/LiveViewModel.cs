@@ -62,23 +62,28 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
         };
     }
 
-    public async Task StartAsync(string? dataOverride)
+    public async Task LoadSettingsAsync(string? dataOverride)
     {
         try { Settings = await store.LoadAsync(lifetime.Token); }
         catch (Exception error) when (IsReadError(error)) { ReadError = error.Message; }
         if (disposed) return;
         if (dataOverride is not null) Settings = Settings with { DataFolder = dataOverride };
+    }
+
+    public async Task StartAsync()
+    {
         RestartMonitoring();
         tickTimer.Start();
         await RefreshAsync();
     }
 
-    public async Task UpdateSettingsAsync(Func<AppSettings, AppSettings> change)
+    public async Task UpdateSettingsAsync(Func<AppSettings, AppSettings> change, bool skipUnchanged = false)
     {
         await settingsWrites.WaitAsync(lifetime.Token);
         try
         {
             var candidate = change(Settings);
+            if (skipUnchanged && candidate == Settings) return;
             await store.SaveAsync(candidate, lifetime.Token);
             bool newDataFolder = candidate.DataFolder != Settings.DataFolder;
             bool monitoringChanged = newDataFolder || candidate.HubFolder != Settings.HubFolder ||
@@ -246,9 +251,11 @@ internal sealed class RunRow(Run run, int depth) : ObservableObject
     private Brush? statusBrush;
     public Run Run { get; } = run;
     public string Title => Run.DisplayTitle;
-    public string Metadata => string.Join(" · ", new[] { Run.Project, Run.Model, Run.Machine is null ? null : $"Laptop {Run.Machine}" }
+    public string Metadata => string.Join(" · ", new[] { Run.Project, Run.Model }
         .Where(value => !string.IsNullOrWhiteSpace(value)));
-    public string AccessibleName => $"{Title}, {Run.Tool}, {Metadata}, {Run.Status}";
+    public string? Machine => Run.Machine;
+    public Visibility MachineVisibility => string.IsNullOrWhiteSpace(Machine) ? Visibility.Collapsed : Visibility.Visible;
+    public string AccessibleName => $"{Title}, {Run.Tool}, {Metadata}, {Machine}, {Run.Status}";
     public string TokenCount => Formatters.Tokens(Run.Tokens.Total);
     public Thickness Indent => new(Math.Min(depth, 5) * 16, 0, 0, 0);
     public string Glyph => Run.Tool switch

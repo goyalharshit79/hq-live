@@ -11,6 +11,9 @@
         <Color x:Key="AppWaiting">#B8A074</Color>
         <Color x:Key="AppFailed">#B0705E</Color>
         <Color x:Key="AppDone">#8A8F98</Color>
+        <SolidColorBrush x:Key="SecondaryBrush" Color="#5D636E"/>
+        <SolidColorBrush x:Key="TrackBrush" Color="#1A5B6B82"/>
+        <SolidColorBrush x:Key="MachineBadgeBrush" Color="#145B6B82"/>
         <Color x:Key="SystemAccentColorLight1">#5B6B82</Color>
         <Color x:Key="SystemAccentColorLight2">#5B6B82</Color>
         <Color x:Key="SystemAccentColorLight3">#5B6B82</Color>
@@ -37,6 +40,9 @@
         <Color x:Key="AppWaiting">#C9B48A</Color>
         <Color x:Key="AppFailed">#C48976</Color>
         <Color x:Key="AppDone">#7D828B</Color>
+        <SolidColorBrush x:Key="SecondaryBrush" Color="#B6BDCB"/>
+        <SolidColorBrush x:Key="TrackBrush" Color="#298E9DB4"/>
+        <SolidColorBrush x:Key="MachineBadgeBrush" Color="#298E9DB4"/>
         <Color x:Key="SystemAccentColorLight1">#8E9DB4</Color>
         <Color x:Key="SystemAccentColorLight2">#8E9DB4</Color>
         <Color x:Key="SystemAccentColorLight3">#8E9DB4</Color>
@@ -64,6 +70,7 @@
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
       <Ellipse Width="8" Height="8" Fill="{Binding StatusBrush}" Margin="{Binding Indent}" VerticalAlignment="Center"/>
       <FontIcon Grid.Column="1" FontFamily="Segoe Fluent Icons" FontSize="14" Glyph="{Binding Glyph}"/>
@@ -71,8 +78,12 @@
         <TextBlock Text="{Binding Title}" Style="{ThemeResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
         <TextBlock Text="{Binding Metadata}" Style="{ThemeResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
       </StackPanel>
-      <TextBlock Grid.Column="3" Text="{Binding Elapsed}" MinWidth="56" TextAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
-      <TextBlock Grid.Column="4" Text="{Binding TokenCount}" MinWidth="42" TextAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+      <Border Grid.Column="3" MinWidth="22" Padding="4,1" CornerRadius="5" VerticalAlignment="Center"
+              Background="{ThemeResource MachineBadgeBrush}" Visibility="{Binding MachineVisibility}">
+        <TextBlock Text="{Binding Machine}" Style="{ThemeResource CaptionTextBlockStyle}" HorizontalAlignment="Center"/>
+      </Border>
+      <TextBlock Grid.Column="4" Text="{Binding Elapsed}" MinWidth="56" TextAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+      <TextBlock Grid.Column="5" Text="{Binding TokenCount}" MinWidth="42" TextAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
     </Grid>
   </DataTemplate>
 </ResourceDictionary>

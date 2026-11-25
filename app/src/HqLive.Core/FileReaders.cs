@@ -34,7 +34,10 @@ public sealed class SnapshotReader
 }
 
 public sealed record HubProject(string? Name, string? Machine, HubProjectStatus? Status);
-public sealed record HubProjectStatus(string? State, IReadOnlyList<string>? Next, IReadOnlyList<ProjectDeadline>? Due);
+public sealed record HubProjectStatus(string? State, IReadOnlyList<string>? Next, IReadOnlyList<ProjectDeadline>? Due)
+{
+    public IReadOnlyList<string>? Blockers { get; init; }
+}
 public sealed record ProjectDeadline(string? Date, string? Text);
 public sealed record DueItem(string? Date, string? Text, string? Project, string? Source, string? Url, int? Days);
 public sealed record JiraItem(string? Key, string? Summary, string? Status, string? Due, string? Url);

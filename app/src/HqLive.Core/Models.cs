@@ -43,7 +43,7 @@ public sealed record Run
     public string? ReportExcerpt { get; init; }
     public string? SourcePath { get; init; }
     [JsonIgnore] public bool IsActive => Status is "running" or "waiting";
-    [JsonIgnore] public string DisplayTitle => Title ?? Id;
+    [JsonIgnore] public string DisplayTitle => Formatters.RunTitle(Title, Id);
 }
 
 public sealed record Tokens(long Input = 0, long Output = 0, long CacheRead = 0, long CacheWrite = 0,

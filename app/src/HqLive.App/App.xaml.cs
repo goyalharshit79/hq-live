@@ -34,6 +34,7 @@ public partial class App : Application
             ? MainWindow.LocalFolder(arguments[dataIndex + 1]) : null;
         var dispatcher = DispatcherQueue.GetForCurrentThread();
         model = new LiveViewModel(dispatcher);
+        await model.LoadSettingsAsync(dataOverride);
         main = new MainWindow(model);
         main.Closed += (_, _) =>
         {
@@ -57,7 +58,7 @@ public partial class App : Application
             UpdateTray();
         };
         RegisterNotifications(dispatcher);
-        try { await model.StartAsync(dataOverride); }
+        try { await model.StartAsync(); }
         catch (OperationCanceledException) when (quitting) { }
     }
 
@@ -156,10 +157,11 @@ public partial class App : Application
         catch (Exception error) { Debug.WriteLine($"Toast display: {error.Message}"); }
     }
 
-    private void Quit()
+    private async void Quit()
     {
         if (quitting) return;
         quitting = true;
+        if (main is { } openWindow) await openWindow.SaveWindowPlacementAsync();
         model?.Dispose();
         pill?.Close();
         tray?.Dispose();

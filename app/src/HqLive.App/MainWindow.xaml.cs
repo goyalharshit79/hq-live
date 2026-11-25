@@ -9,7 +9,6 @@ using Microsoft.UI.Xaml.Media;
 using System.Diagnostics;
 using System.Numerics;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Graphics;
 using Windows.System;
 using Run = HqLive.Core.Run;
 
@@ -38,18 +37,8 @@ internal sealed partial class MainWindow : Window
         DetailEdge.Translation = new Vector3(0, 0, 8);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragBar);
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            presenter.PreferredMinimumWidth = 720;
-            presenter.PreferredMinimumHeight = 480;
-        }
-        AppWindow.Resize(new SizeInt32(1100, 760));
-        AppWindow.Closing += (_, args) =>
-        {
-            if (applicationQuitting || !HideOnClose) return;
-            args.Cancel = true;
-            AppWindow.Hide();
-        };
+        ConfigureWindow();
+        DetailClose.Click += (_, _) => DetailSplit.IsPaneOpen = false;
         var escape = new KeyboardAccelerator { Key = VirtualKey.Escape };
         escape.Invoked += (_, args) =>
         {
@@ -58,6 +47,7 @@ internal sealed partial class MainWindow : Window
             args.Handled = true;
         };
         Root.KeyboardAccelerators.Add(escape);
+        DetailSplit.PaneOpened += (_, _) => DetailClose.Focus(FocusState.Programmatic);
         DetailSplit.PaneClosed += (_, _) =>
         {
             detailVersion++;
@@ -74,6 +64,7 @@ internal sealed partial class MainWindow : Window
         };
         Root.ActualThemeChanged += (_, _) =>
         {
+            ApplyCaptionColors();
             foreach (var row in liveRows.Concat(historyRows)) row.StatusBrush = StatusBrush(row.Run.Status);
             RefreshPage();
         };
@@ -89,6 +80,7 @@ internal sealed partial class MainWindow : Window
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
             presenter.Restore();
         AppWindow.Show();
+        RestoreMaximizedState();
         Activate();
     }
 
@@ -98,7 +90,11 @@ internal sealed partial class MainWindow : Window
         Close();
     }
 
-    public void ApplyTheme() => Root.RequestedTheme = ToElementTheme(model.Settings.Theme);
+    public void ApplyTheme()
+    {
+        Root.RequestedTheme = ToElementTheme(model.Settings.Theme);
+        ApplyCaptionColors();
+    }
 
     internal static ElementTheme ToElementTheme(AppTheme theme) => theme switch
     {
@@ -205,7 +201,11 @@ internal sealed partial class MainWindow : Window
     {
         contents.Padding = new Thickness(20, 12, 20, 24);
         contents.Spacing = 14;
-        return Name(new ScrollViewer { Content = contents, HorizontalScrollMode = ScrollMode.Disabled }, name);
+        return Name(new ScrollViewer
+        {
+            Content = contents, HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        }, name);
     }
 
     internal static Brush? ThemeBrush(FrameworkElement element, string key)
@@ -216,6 +216,39 @@ internal sealed partial class MainWindow : Window
     }
 
     private Brush? Brush(string key) => ThemeBrush(Root, key);
+
+    private void UpdateCardColors(Border card)
+    {
+        card.Background = Brush("CardGlass");
+        card.BorderBrush = Brush("EdgeBrush");
+        if (card.Child is Border inner) inner.BorderBrush = Brush("HighlightBrush");
+    }
+
+    private TextBlock Secondary(string? value, string style = "Caption")
+    {
+        var text = Text(value, style);
+        text.Foreground = Brush("SecondaryBrush");
+        text.ActualThemeChanged += (_, _) => text.Foreground = Brush("SecondaryBrush");
+        return text;
+    }
+
+    private static TextBlock SingleLine(TextBlock text)
+    {
+        text.TextWrapping = TextWrapping.NoWrap;
+        text.TextTrimming = TextTrimming.CharacterEllipsis;
+        return text;
+    }
+
+    private static Grid Columns(GridLength first, GridLength second, double spacing = 10)
+    {
+        var grid = new Grid { ColumnSpacing = spacing };
+        grid.ColumnDefinitions.Add(new() { Width = first });
+        grid.ColumnDefinitions.Add(new() { Width = second });
+        return grid;
+    }
+
+    private static readonly GridLength Star = new(1, GridUnitType.Star);
+
     private Brush? StatusBrush(string? status) => Brush(status switch
     {
         "running" => "RunningBrush",
@@ -224,16 +257,22 @@ internal sealed partial class MainWindow : Window
         _ => "DoneBrush"
     });
 
-    private Border Card(UIElement content, Thickness? padding = null) => new()
+    private Border Card(UIElement content, Thickness? padding = null)
     {
-        Background = Brush("CardGlass"), BorderBrush = Brush("EdgeBrush"), BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(12), Shadow = new ThemeShadow(), Translation = new Vector3(0, 0, 8),
-        Child = new Border
+        var card = new Border
         {
-            BorderBrush = Brush("HighlightBrush"), BorderThickness = new Thickness(0, 1, 0, 0),
-            CornerRadius = new CornerRadius(11), Padding = padding ?? new Thickness(14), Child = content
-        }
-    };
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+            Shadow = new ThemeShadow(), Translation = new Vector3(0, 0, 8),
+            Child = new Border
+            {
+                BorderThickness = new Thickness(0, 1, 0, 0), CornerRadius = new CornerRadius(11),
+                Padding = padding ?? new Thickness(14), Child = content
+            }
+        };
+        UpdateCardColors(card);
+        card.ActualThemeChanged += (_, _) => UpdateCardColors(card);
+        return card;
+    }
 
     internal static T Name<T>(T element, string name) where T : DependencyObject
     {

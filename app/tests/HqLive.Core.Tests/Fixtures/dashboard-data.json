@@ -26,7 +26,7 @@
         "due": [{"date": "2026-11-26", "text": "Check route signage"}],
         "updated": "2026-11-25",
         "age_days": 0,
-        "blockers": null,
+        "blockers": ["Awaiting sign-off"],
         "last": null,
         "lines": []
       },

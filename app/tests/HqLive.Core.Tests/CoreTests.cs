@@ -83,6 +83,45 @@ public sealed class CoreTests
         Assert.Equal("—", Formatters.Ago(null, now));
     }
 
+    [Theory]
+    [InlineData("Codex Companion Task: Fix overview", "Fix overview")]
+    [InlineData("  codex companion task:   Fix overview  ", "Fix overview")]
+    [InlineData("See Codex Companion Task: overview", "See Codex Companion Task: overview")]
+    [InlineData("Codex Companion Task: ", "run-id")]
+    [InlineData(null, "run-id")]
+    public void RunDisplayTitleCleansPrefixWithoutChangingStoredTitle(string? title, string expected)
+    {
+        var run = new Run { Id = "run-id", Title = title };
+        Assert.Equal(expected, run.DisplayTitle);
+        Assert.Equal(title, run.Title);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("  ", false)]
+    [InlineData("None.", false)]
+    [InlineData(" none ", false)]
+    [InlineData("None. Confirm with the team.", true)]
+    [InlineData("Check route signage", true)]
+    public void HubTextFiltersEmptyAndPlaceholderDueEntries(string? text, bool expected) =>
+        Assert.Equal(expected, Formatters.HasHubText(text));
+
+    [Theory]
+    [InlineData("2026-11-25T14:20:45Z", "25 Nov, 19:50")]
+    [InlineData("2026-11-25T19:50:45+05:30", "25 Nov, 19:50")]
+    [InlineData("2026-11-24T22:20:00Z", "25 Nov, 03:50")]
+    [InlineData("2026-11-25T19:50", "25 Nov, 19:50")]
+    [InlineData("2026-11-25 19:50:45", "25 Nov, 19:50")]
+    [InlineData("2026-11-25", "25 Nov")]
+    [InlineData("Tomorrow", "Tomorrow")]
+    [InlineData("None.", null)]
+    public void HubDatesConvertOffsetsAndPreserveLocalTimes(string input, string? expected)
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("Test local", TimeSpan.FromMinutes(330), "Test local", "Test local");
+        Assert.Equal(expected, Formatters.HubDate(input, zone));
+    }
+
     [Fact]
     public async Task SettingsRoundTrip()
     {
@@ -94,7 +133,8 @@ public sealed class CoreTests
             Theme = AppTheme.Dark, RefreshIntervalSeconds = 7, StartWithWindows = true,
             DataFolder = @"E:\Demo\worker", HubFolder = @"E:\Demo", NotifyFinished = false, NotifyFailed = false,
             NotifyLimit60 = false, NotifyLimit85 = false, NotifyWorkerOffline = false, PauseNotifications = true,
-            PillX = -180, PillY = 175, NotifiedLimit85Reset = DateTimeOffset.UnixEpoch
+            PillX = -180, PillY = 175, NotifiedLimit85Reset = DateTimeOffset.UnixEpoch,
+            MainWindow = new(-1600, 110, 1280, 860, true)
         };
         await store.SaveAsync(options);
         Assert.Equal(options, await store.LoadAsync());
@@ -111,6 +151,7 @@ public sealed class CoreTests
         var projectStatus = Assert.IsType<HubProjectStatus>(Assert.Single(dashboard.Projects).Status);
         Assert.Equal("Review the aisle map", Assert.Single(projectStatus.Next!));
         Assert.Equal("2026-11-26", Assert.Single(projectStatus.Due!).Date);
+        Assert.Equal("Awaiting sign-off", Assert.Single(projectStatus.Blockers!));
         Assert.Equal("Library Atlas", Assert.Single(dashboard.Due).Project);
         var worker = Assert.IsType<WorkerHub>(dashboard.Machines?.B);
         Assert.True(worker.Online);

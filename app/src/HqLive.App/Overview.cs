@@ -39,22 +39,30 @@ internal sealed partial class MainWindow
         var tokens = today?.ByTool.Values.Sum(value => value.Total);
         var cost = today?.ByTool.Values.Where(value => value.CostUsd.HasValue).Select(value => value.CostUsd!.Value).ToArray();
         var best = today?.ByProject.OrderByDescending(project => project.Total).FirstOrDefault();
-        var cards = new Grid { RowSpacing = 10, ColumnSpacing = 10 };
-        cards.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        cards.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        for (int row = 0; row < 3; row++) cards.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        Add(Card(Stack(Text("Running now", "BodyStrong"), Text(model.RunningCount.ToString(), "Title"),
-            Text(string.Join(" · ", activeTools.DefaultIfEmpty("No active tools")), "Caption"))), 0, 0);
-        Add(Card(Stack(Text("Tokens today", "BodyStrong"), Text(tokens is long total ? Formatters.Tokens(total) : "—", "Title"),
-            Text(string.Join(" · ", new[] { "claude", "codex", "opencode" }.Select(tool =>
-                $"{ToolName(tool)} {Formatters.Tokens(today?.ByTool.GetValueOrDefault(tool)?.Total ?? 0)}")), "Caption"),
-            Text($"Cost estimate {Formatters.Cost(cost is { Length: > 0 } ? cost.Sum() : null)}", "Caption"))), 0, 1);
-        Add(LimitCard("5-hour limit", snapshot.Limits?.Claude?.FiveHour, snapshot.Limits?.Codex?.Primary, true), 1, 0);
-        Add(LimitCard("Weekly limit", snapshot.Limits?.Claude?.SevenDay, snapshot.Limits?.Codex?.Secondary, false), 1, 1);
-        var project = Card(Stack(Text("Top project today", "BodyStrong"), Text(best is null ? "—" :
-            $"{best.Project} · {Formatters.Tokens(best.Total)} tokens", "Subtitle")));
-        Grid.SetColumnSpan(project, 2);
-        Add(project, 2, 0);
+        const double gap = 10;
+        const double cardWidth = 205;
+        var cards = new ResponsiveCards(width => width >= 5 * cardWidth + 4 * gap ? 5 :
+            width >= 3 * cardWidth + 2 * gap ? 3 : 2, gap);
+        var projectName = SingleLine(Text(best?.Project, "Subtitle"));
+        if (best is not null) ToolTipService.SetToolTip(projectName, best.Project);
+        Border[] summaries =
+        [
+            Card(Stack(Text("Running now", "BodyStrong"), Text(model.RunningCount.ToString(), "Title"),
+                Secondary(string.Join(" · ", activeTools.DefaultIfEmpty("No active tools"))))),
+            Card(Stack(Text("Tokens today", "BodyStrong"), Text(tokens is long total ? Formatters.Tokens(total) : "—", "Title"),
+                Secondary(string.Join(" · ", new[] { "claude", "codex", "opencode" }.Select(tool =>
+                    $"{ToolName(tool)} {Formatters.Tokens(today?.ByTool.GetValueOrDefault(tool)?.Total ?? 0)}"))),
+                Secondary($"Cost estimate {Formatters.Cost(cost is { Length: > 0 } ? cost.Sum() : null)}"))),
+            LimitCard("5-hour limit", snapshot.Limits?.Claude?.FiveHour, snapshot.Limits?.Codex?.Primary, true),
+            LimitCard("Weekly limit", snapshot.Limits?.Claude?.SevenDay, snapshot.Limits?.Codex?.Secondary, false),
+            Card(Stack(Text("Top project", "BodyStrong"), projectName,
+                Secondary(best is null ? "—" : $"{Formatters.Tokens(best.Total)} tokens")))
+        ];
+        foreach (var summary in summaries)
+        {
+            summary.MinHeight = 150;
+            cards.Children.Add(summary);
+        }
         body.Children.Add(cards);
         body.Children.Add(Text("Running now", "Subtitle"));
         body.Children.Add(RunButtons(snapshot.Running, "No running or waiting agents."));
@@ -70,13 +78,6 @@ internal sealed partial class MainWindow
         expander.Collapsed += (_, _) => recentExpanded = false;
         body.Children.Add(expander);
         return Scroll(body, "Overview");
-
-        void Add(FrameworkElement item, int row, int column)
-        {
-            Grid.SetRow(item, row);
-            Grid.SetColumn(item, column);
-            cards.Children.Add(item);
-        }
     }
 
     private UIElement MachineStrip()
@@ -106,19 +107,19 @@ internal sealed partial class MainWindow
 
     private Border LimitCard(string heading, LimitWindow? claude, LimitWindow? codex, bool fiveHour)
     {
-        var ring = new Canvas { Width = 70, Height = 70, HorizontalAlignment = HorizontalAlignment.Left };
-        var track = new Ellipse { Width = 62, Height = 62, Stroke = Brush("DoneBrush"), StrokeThickness = 2, Opacity = .5 };
+        var ring = new Canvas { Width = 88, Height = 88 };
+        var track = new Ellipse { Width = 80, Height = 80, Stroke = Brush("TrackBrush"), StrokeThickness = 2 };
         Canvas.SetLeft(track, 4);
         Canvas.SetTop(track, 4);
         ring.Children.Add(track);
         var tint = Brush("SlateBrush");
         if (claude?.UsedPct is > 0 and < 100)
         {
-            var start = PointAt(0, 31);
+            var start = PointAt(0, 40);
             var figure = new PathFigure { StartPoint = start };
             figure.Segments.Add(new ArcSegment
             {
-                Point = PointAt(claude.UsedPct.Value, 31), Size = new Size(31, 31),
+                Point = PointAt(claude.UsedPct.Value, 40), Size = new Size(40, 40),
                 IsLargeArc = claude.UsedPct > 50, SweepDirection = SweepDirection.Clockwise
             });
             var path = new PathGeometry();
@@ -127,32 +128,47 @@ internal sealed partial class MainWindow
         }
         if (claude?.UsedPct >= 100)
         {
-            var full = new Ellipse { Width = 62, Height = 62, Stroke = tint, StrokeThickness = 3 };
+            var full = new Ellipse { Width = 80, Height = 80, Stroke = tint, StrokeThickness = 3 };
             Canvas.SetLeft(full, 4);
             Canvas.SetTop(full, 4);
             ring.Children.Add(full);
         }
         if (fiveHour)
         {
-            var first = PointAt(60, 27);
-            var last = PointAt(60, 35);
+            var first = PointAt(60, 36);
+            var last = PointAt(60, 44);
             ring.Children.Add(new Line { X1 = first.X, Y1 = first.Y, X2 = last.X, Y2 = last.Y, Stroke = tint, StrokeThickness = 2 });
         }
         var value = Text(Formatters.Percent(claude?.UsedPct), "BodyStrong");
-        value.Width = 70;
-        value.TextAlignment = TextAlignment.Center;
-        Canvas.SetTop(value, 25);
-        ring.Children.Add(value);
-        var info = Stack(Text(heading, "BodyStrong"), ring,
-            Text($"Claude as of {Formatters.Clock(model.Snapshot?.Limits?.Claude?.AsOf)}", "Caption"),
-            Text($"Codex {Formatters.Percent(codex?.UsedPct)}", "Caption"));
-        if (fiveHour) info.Children.Add(Text("60% · Codex takes over", "Caption"));
-        return Card(info);
+        value.HorizontalAlignment = HorizontalAlignment.Center;
+        value.VerticalAlignment = VerticalAlignment.Center;
+        var gauge = new Grid { Width = 88, Height = 88 };
+        gauge.Children.Add(ring);
+        gauge.Children.Add(value);
+        var reading = Stack(gauge);
+        reading.Spacing = 2;
+        if (fiveHour)
+        {
+            var caption = Secondary("Codex takes over");
+            caption.HorizontalAlignment = HorizontalAlignment.Center;
+            caption.TextAlignment = TextAlignment.Center;
+            reading.Children.Add(caption);
+        }
+        var limitInfo = Columns(Star, Star, 6);
+        limitInfo.Children.Add(reading);
+        var info = Stack(Secondary($"Claude as of {Formatters.Clock(model.Snapshot?.Limits?.Claude?.AsOf)}"),
+            Secondary($"Codex {Formatters.Percent(codex?.UsedPct)}"));
+        info.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(info, 1);
+        limitInfo.Children.Add(info);
+        var contents = Stack(Text(heading, "BodyStrong"), limitInfo);
+        contents.Spacing = 3;
+        return Card(contents, new Thickness(10, 8, 10, 8));
 
         static Point PointAt(double percentage, double radius)
         {
             double angle = percentage * 2 * Math.PI / 100;
-            return new(35 + radius * Math.Sin(angle), 35 - radius * Math.Cos(angle));
+            return new(44 + radius * Math.Sin(angle), 44 - radius * Math.Cos(angle));
         }
     }
 

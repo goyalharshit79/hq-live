@@ -4,6 +4,8 @@ namespace HqLive.Core;
 
 public enum AppTheme { System, Light, Dark }
 
+public sealed record MainWindowPlacement(int X, int Y, int Width, int Height, bool Maximized);
+
 public sealed record AppSettings
 {
     public int RefreshIntervalSeconds { get; init; } = 15;
@@ -19,6 +21,7 @@ public sealed record AppSettings
     public bool PauseNotifications { get; init; }
     public int? PillX { get; init; }
     public int? PillY { get; init; }
+    public MainWindowPlacement? MainWindow { get; init; }
     public DateTimeOffset? NotifiedLimit60Reset { get; init; }
     public DateTimeOffset? NotifiedLimit85Reset { get; init; }
 }
