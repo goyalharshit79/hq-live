@@ -1,0 +1,8 @@
+{"timestamp": "2026-01-02T03:04:05.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-4000-8000-000000000005", "cwd": "E:\\Demo\\Core", "originator": "Codex Desktop", "cli_version": "0.0.0", "git": {"branch": "demo"}}}
+{"timestamp": "2026-01-02T03:04:05.000Z", "type": "turn_context", "payload": {"model": "gpt-demo", "effort": "medium", "cwd": "E:\\Demo\\Core"}}
+{"timestamp": "2026-01-02T03:04:05.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "00000000-0000-4000-8000-000000000006"}}
+{"timestamp": "2026-01-02T03:04:05.000Z", "type": "event_msg", "payload": {"type": "user_message", "message": "Synthetic prompt"}}
+{"timestamp": "2026-01-02T03:04:05.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 28630, "cached_input_tokens": 7552, "output_tokens": 62, "cache_write_input_tokens": 0, "reasoning_output_tokens": 0}}, "rate_limits": {"primary": {"window_minutes": 300, "used_percent": 12.0, "resets_at": 1767323045}, "secondary": {"window_minutes": 10080, "used_percent": 7.0, "resets_at": 1767323045}}}}
+{"timestamp": "2026-01-02T03:04:05.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "00000000-0000-4000-8000-000000000006", "last_agent_message": "Synthetic report"}}
+{"timestamp": "2026-01-02T03:04:05.000Z", "type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "00000000-0000-4000-8000-000000000006", "reason": "interrupted"}}
+{"timestamp": "2026-01-02T03:04:05.000Z", "type": "response_item", "payload": {"type": "function_call", "call_id": "00000000-0000-4000-8000-000000000003", "name": "synthetic"}}

@@ -1,0 +1,80 @@
+import ctypes
+import json
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+
+
+def local_time(value=None):
+    if value is None:
+        return datetime.now().astimezone()
+    if isinstance(value, (int, float)):
+        if abs(value) >= 100_000_000_000:
+            value /= 1000
+        return datetime.fromtimestamp(value).astimezone()
+    return datetime.fromisoformat(value).astimezone()
+
+
+def iso_local(value=None):
+    return local_time(value).isoformat(timespec="milliseconds")
+
+
+def excerpt(value, limit):
+    if not isinstance(value, str):
+        return ""
+    parts = []
+    remaining = limit
+    for match in re.finditer(r"\S+", value):
+        if parts:
+            remaining -= 1
+        start = match.start()
+        parts.append(value[start:min(match.end(), start + remaining)])
+        remaining -= len(parts[-1])
+        if remaining <= 1:
+            break
+    return " ".join(parts)
+
+
+def read_json(path, default):
+    try:
+        with path.open(encoding="utf-8-sig") as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return default
+
+
+def atomic_json(path: Path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    with temporary.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(value, ensure_ascii=True, separators=(",", ":")) + "\n")
+    os.replace(temporary, path)
+
+
+def pid_alive(pid):
+    if pid <= 0:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except PermissionError:
+            return True
+        except ProcessLookupError:
+            return False
+    from ctypes import wintypes
+
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    api.OpenProcess.restype = wintypes.HANDLE
+    api.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    api.WaitForSingleObject.restype = wintypes.DWORD
+    api.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = api.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return ctypes.get_last_error() == 5  # Access to an existing process denied.
+    try:
+        return api.WaitForSingleObject(handle, 0) == 258  # WAIT_TIMEOUT
+    finally:
+        api.CloseHandle(handle)
