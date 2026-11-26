@@ -1,7 +1,7 @@
 ﻿# HQ Live - STATUS
 
 ## State
-Feature-complete on branch `feat/v1` (not merged to main yet).
+v1 merged to `main` (2026-11-26); feat/v1 kept.
 - Collectors unattended on A and B (tasks HQLive-Collector-A/B); A pulls B every 30 s -> agents.json. Steady pass A ~145 ms, B ~160 ms.
 - App installed to %LOCALAPPDATA%\Programs\HQLive with Start menu shortcut "HQ Live". Liquid-glass design + live Canvas.
 - Verified: subagent visible in 13 s and moves to finished; Codex tasks live; B offline shown within seconds and toast delivered; agent-finished toasts; 34 clean launches.
@@ -9,7 +9,7 @@ Feature-complete on branch `feat/v1` (not merged to main yet).
 - Tests: collector 60 pytest, app 94 xUnit.
 
 ## Next
-- Ask Harshit: merge feat/v1 -> main; reboot test (collectors + app come back); turn on "Start with Windows" in Settings if wanted.
+- Ask Harshit: reboot test (collectors + app come back); turn on "Start with Windows" in Settings if wanted.
 - Canvas revision 2 shipped (tool glyph/tint, legend, capsule toolbar, calmer motion); dark glass outline fixed.
 - Not checked by eye: tray icon badge/tooltip/menu and compact pill (Do Not Disturb hid toast banners).
 
