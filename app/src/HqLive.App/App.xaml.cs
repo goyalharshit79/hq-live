@@ -26,7 +26,7 @@ public partial class App : Application
 
     public App()
     {
-        UnhandledException += (_, args) => CrashLog.Write("App.UnhandledException", args.Exception);
+        UnhandledException += (_, args) => CrashLog.Write("App.UnhandledException", args.Exception, args.Message);
         InitializeComponent();
     }
 

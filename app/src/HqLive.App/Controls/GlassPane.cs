@@ -1,7 +1,5 @@
-﻿using Microsoft.Graphics.Canvas;
-using Microsoft.Graphics.Canvas.Effects;
+﻿using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.Geometry;
-using Microsoft.Graphics.Canvas.UI.Composition;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -38,6 +36,8 @@ public sealed class GlassPane : ContentControl
     private DropShadow? shadow;
     private bool attached;
     private bool hovered;
+    private bool hasLensSurface;
+    private bool lensDrawFailed;
     private enum EdgeEffect { ExposureAndSaturation, BlurOnly, Unavailable }
     private static EdgeEffect edgeEffect;
     private static bool edgeEffectLogged;
@@ -60,6 +60,7 @@ public sealed class GlassPane : ContentControl
             attached = true;
             VisualPreferences.Changed += UpdatePreferences;
             VisualPreferences.Deactivated += Deactivate;
+            GraphicsDevices.SurfacesInvalidated += RefreshSurface;
             Render();
         };
         Unloaded += (_, _) =>
@@ -67,8 +68,10 @@ public sealed class GlassPane : ContentControl
             attached = false;
             VisualPreferences.Changed -= UpdatePreferences;
             VisualPreferences.Deactivated -= Deactivate;
+            GraphicsDevices.SurfacesInvalidated -= RefreshSurface;
             resize.Stop();
             hovered = false;
+            lensDrawFailed = false;
             Release();
         };
         SizeChanged += (_, _) =>
@@ -76,7 +79,7 @@ public sealed class GlassPane : ContentControl
             resize.Stop();
             if (!attached) return;
             if (resources.Count == 0) Render();
-            else resize.Start();
+            else ScheduleRedraw(100);
         };
         ActualThemeChanged += (_, _) => Render();
         PointerEntered += (_, _) => SetHover(true);
@@ -111,6 +114,7 @@ public sealed class GlassPane : ContentControl
         light = null;
         lightOn = false;
         shadow = null;
+        hasLensSurface = false;
         for (int index = resources.Count - 1; index >= 0; index--) resources[index].Dispose();
         resources.Clear();
     }
@@ -184,7 +188,7 @@ public sealed class GlassPane : ContentControl
                 outsideShadow.Size = size;
                 try
                 {
-                    var device = CanvasDevice.GetSharedDevice();
+                    var device = GraphicsDevices.Device;
                     using var outer = CanvasGeometry.CreateRectangle(device, -80, -80, size.X + 160, size.Y + 160);
                     using var inner = CanvasGeometry.CreateRoundedRectangle(device, -1.5f, -1.5f, size.X + 3, size.Y + 3, radius + 1.5f, radius + 1.5f);
                     var outside = Own(outer.CombineWith(inner, Matrix3x2.Identity, CanvasGeometryCombine.Exclude));
@@ -300,9 +304,11 @@ public sealed class GlassPane : ContentControl
         int first = resources.Count;
         try
         {
-            var device = CanvasDevice.GetSharedDevice();
-            var graphics = LensEdgeMasks.SharedGraphics(compositor, device);
-            var surface = Own(LensEdgeMasks.Create(graphics, device, size, radius, band));
+            var surface = LensEdgeMasks.Create(compositor, size, radius, band, RetryLensDraw);
+            if (surface is null) return null;
+            Own(surface);
+            hasLensSurface = true;
+            lensDrawFailed = false;
             var mask = Own(compositor.CreateSurfaceBrush(surface));
             mask.Stretch = CompositionStretch.Fill;
 
@@ -344,6 +350,26 @@ public sealed class GlassPane : ContentControl
             resources.RemoveRange(first, resources.Count - first);
             return null;
         }
+    }
+
+    private void RefreshSurface()
+    {
+        if (hasLensSurface || lensDrawFailed) ScheduleRedraw(100);
+    }
+
+    private void RetryLensDraw(Exception error)
+    {
+        if (!lensDrawFailed) CrashLog.Write("GlassPane lens mask draw failed", error);
+        lensDrawFailed = true;
+        ScheduleRedraw(1000);
+    }
+
+    private void ScheduleRedraw(int milliseconds)
+    {
+        if (!attached) return;
+        resize.Stop();
+        resize.Interval = TimeSpan.FromMilliseconds(milliseconds);
+        resize.Start();
     }
 
     private static GaussianBlurEffect Blur(float amount) => new()

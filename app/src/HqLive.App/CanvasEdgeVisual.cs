@@ -1,6 +1,5 @@
 ﻿using HqLive.App.Controls;
 using HqLive.Core;
-using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.UI.Composition;
 using System.Numerics;
@@ -81,7 +80,7 @@ internal sealed class CanvasEdgeVisual : CanvasVisual
         Vector2 maximum = Vector2.Max(Vector2.Max(start, end), Vector2.Max(first, second)) + new Vector2(2);
         line.Offset = new(minimum, 0);
         line.Size = maximum - minimum;
-        using var builder = new CanvasPathBuilder(CanvasDevice.GetSharedDevice());
+        using var builder = new CanvasPathBuilder(GraphicsDevices.Device);
         builder.BeginFigure(start - minimum);
         builder.AddCubicBezier(first - minimum, second - minimum, end - minimum);
         builder.EndFigure(CanvasFigureLoop.Open);
