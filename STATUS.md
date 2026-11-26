@@ -9,7 +9,7 @@ v1 merged to `main` (2026-11-26); feat/v1 kept.
 - Tests: collector 60 pytest, app 94 xUnit.
 
 ## Next
-- Ask Harshit: reboot test (collectors + app come back); turn on "Start with Windows" in Settings if wanted.
+- Reboot test passed 2026-11-26 10:50 (collector task back, fresh snapshot, B pulled). Check: powershell -ExecutionPolicy Bypass -File scripts\check-after-reboot.ps1. "Start with Windows" is off (user's choice).
 - Canvas revision 2 shipped (tool glyph/tint, legend, capsule toolbar, calmer motion); dark glass outline fixed.
 - Not checked by eye: tray icon badge/tooltip/menu and compact pill (Do Not Disturb hid toast banners).
 

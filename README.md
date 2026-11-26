@@ -59,7 +59,10 @@ files locally. The collectors run as user-level logon tasks.
 
 ### 1. Build and publish on A
 
-Run from the repo root in PowerShell.
+Run from the repo root in PowerShell. If your execution policy blocks unsigned
+scripts ("running scripts is disabled on this system"), run any script below as
+`powershell -NoProfile -ExecutionPolicy Bypass -File <script>`; this changes
+nothing system-wide.
 
 ```powershell
 Set-Location E:\HQ\live
