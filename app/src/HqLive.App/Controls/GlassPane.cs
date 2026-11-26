@@ -31,6 +31,7 @@ public sealed class GlassPane : ContentControl
     internal bool LiftOnHover { get; init; }
     private FrameworkElement? host;
     private readonly DispatcherQueueTimer resize;
+    private readonly DispatcherQueueTimer lensRetry;
     private readonly List<IDisposable> resources = [];
     private PointLight? light;
     private DropShadow? shadow;
@@ -38,6 +39,8 @@ public sealed class GlassPane : ContentControl
     private bool hovered;
     private bool hasLensSurface;
     private bool lensDrawFailed;
+    private int lensRetryAttempts;
+    private const int MaxLensRetries = 3;
     private enum EdgeEffect { ExposureAndSaturation, BlurOnly, Unavailable }
     private static EdgeEffect edgeEffect;
     private static bool edgeEffectLogged;
@@ -54,6 +57,13 @@ public sealed class GlassPane : ContentControl
         resize.Interval = TimeSpan.FromMilliseconds(100);
         resize.IsRepeating = false;
         resize.Tick += (_, _) => Render();
+        lensRetry = DispatcherQueue.CreateTimer();
+        lensRetry.IsRepeating = false;
+        lensRetry.Tick += (_, _) =>
+        {
+            lensRetry.Stop();
+            Render();
+        };
         Loaded += (_, _) =>
         {
             if (attached) return;
@@ -70,8 +80,10 @@ public sealed class GlassPane : ContentControl
             VisualPreferences.Deactivated -= Deactivate;
             GraphicsDevices.SurfacesInvalidated -= RefreshSurface;
             resize.Stop();
+            lensRetry.Stop();
             hovered = false;
             lensDrawFailed = false;
+            lensRetryAttempts = 0;
             Release();
         };
         SizeChanged += (_, _) =>
@@ -300,7 +312,8 @@ public sealed class GlassPane : ContentControl
 
     private CompositionMaskBrush? LensEdge(Compositor compositor, Vector2 size, float radius, float band)
     {
-        if (edgeEffect == EdgeEffect.Unavailable) return null;
+        if (edgeEffect == EdgeEffect.Unavailable || lensRetry.IsRunning || lensRetryAttempts > MaxLensRetries)
+            return null;
         int first = resources.Count;
         try
         {
@@ -309,6 +322,7 @@ public sealed class GlassPane : ContentControl
             Own(surface);
             hasLensSurface = true;
             lensDrawFailed = false;
+            lensRetryAttempts = 0;
             var mask = Own(compositor.CreateSurfaceBrush(surface));
             mask.Stretch = CompositionStretch.Fill;
 
@@ -354,14 +368,27 @@ public sealed class GlassPane : ContentControl
 
     private void RefreshSurface()
     {
-        if (hasLensSurface || lensDrawFailed) ScheduleRedraw(100);
+        if (!hasLensSurface && !lensDrawFailed) return;
+        lensRetry.Stop();
+        lensRetryAttempts = 0;
+        ScheduleRedraw(100);
     }
 
-    private void RetryLensDraw(Exception error)
+    private void RetryLensDraw(Exception error, bool deviceLost)
     {
-        if (!lensDrawFailed) CrashLog.Write("GlassPane lens mask draw failed", error);
         lensDrawFailed = true;
-        ScheduleRedraw(1000);
+        int delaySeconds = 1;
+        if (!deviceLost)
+        {
+            if (++lensRetryAttempts > MaxLensRetries)
+            {
+                CrashLog.Write("GlassPane lens mask draw gave up after three retries", error);
+                return;
+            }
+            delaySeconds = 1 << (lensRetryAttempts - 1);
+        }
+        lensRetry.Interval = TimeSpan.FromSeconds(delaySeconds);
+        lensRetry.Start();
     }
 
     private void ScheduleRedraw(int milliseconds)

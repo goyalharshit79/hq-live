@@ -17,7 +17,7 @@ internal static class LensEdgeMasks
     private static readonly LinkedList<(MaskKey Key, byte[] Pixels)> cache = new();
 
     public static CompositionDrawingSurface? Create(Compositor compositor, Vector2 size, float radius,
-        float band, Action<Exception> retry)
+        float band, Action<Exception, bool> retry)
     {
         float scale = Math.Min(1, MaxSide / Math.Max(1, Math.Max(size.X, size.Y)));
         var key = new MaskKey(Math.Max(1, (int)Math.Ceiling(size.X * scale)), Math.Max(1, (int)Math.Ceiling(size.Y * scale)),
@@ -52,11 +52,10 @@ internal static class LensEdgeMasks
             }
             return surface;
         }
-        catch (Exception error) when (GraphicsDevices.IsDrawFailure(error))
+        catch (Exception error) when (GraphicsDevices.IsDrawFailure(device, error))
         {
             surface?.Dispose();
-            GraphicsDevices.RecoverDraw(device, error);
-            retry(error);
+            retry(error, GraphicsDevices.RecoverDraw(device, error));
             return null;
         }
         catch

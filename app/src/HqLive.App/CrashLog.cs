@@ -7,6 +7,7 @@ internal static class CrashLog
 {
     private const long MaxBytes = 1024 * 1024;
     private const int Archives = 3;
+    private static readonly object fallbackLock = new();
 
     public static void Write(string source, object? error = null, string? message = null)
     {
@@ -25,23 +26,42 @@ internal static class CrashLog
             string folder = Path.Combine(localAppData, "HQLive", "logs");
             string path = Path.Combine(folder, "app.log");
             Directory.CreateDirectory(folder);
-            using var mutex = new Mutex(false, @"Local\HQLive.CrashLog");
-            bool locked;
-            try { locked = mutex.WaitOne(TimeSpan.FromMilliseconds(250)); }
-            catch (AbandonedMutexException) { locked = true; }
+            Mutex? mutex = null;
+            bool locked = false;
             try
             {
-                if (locked) TryRotate(path, bytes.Length);
-                using var file = new FileStream(path, FileMode.Append, FileAccess.Write,
-                    FileShare.ReadWrite | FileShare.Delete);
-                file.Write(bytes);
+                mutex = new Mutex(false, @"Local\HQLive.CrashLog");
+                locked = mutex.WaitOne(TimeSpan.FromMilliseconds(250));
             }
-            finally { if (locked) mutex.ReleaseMutex(); }
+            catch (AbandonedMutexException) { locked = true; }
+            catch (Exception mutexError) { Debug.WriteLine(mutexError); }
+            using (mutex)
+            {
+                if (!locked)
+                {
+                    string fallbackPath = Path.Combine(folder, $"app-fallback-{Environment.ProcessId}.log");
+                    lock (fallbackLock) Append(fallbackPath, bytes);
+                    return;
+                }
+                try
+                {
+                    TryRotate(path, bytes.Length);
+                    Append(path, bytes);
+                }
+                finally { mutex!.ReleaseMutex(); }
+            }
         }
         catch (Exception loggingError)
         {
             Debug.WriteLine(loggingError);
         }
+    }
+
+    private static void Append(string path, byte[] bytes)
+    {
+        using var file = new FileStream(path, FileMode.Append, FileAccess.Write,
+            FileShare.ReadWrite | FileShare.Delete);
+        file.Write(bytes);
     }
 
     private static void TryRotate(string path, int entryLength)
