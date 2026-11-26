@@ -1,0 +1,24 @@
+﻿<Window x:Class="HqLive.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid x:Name="Root" KeyboardAcceleratorPlacementMode="Hidden" Background="Transparent">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="32"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
+    <Grid x:Name="DragBar" Background="Transparent"/>
+    <Grid Grid.Row="1" x:Name="Workspace">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <ContentControl x:Name="SidebarHost" Margin="12,0,0,12" VerticalContentAlignment="Stretch"/>
+      <ContentControl x:Name="Page" Grid.Column="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+    </Grid>
+    <Grid x:Name="DetailOverlay" Grid.Row="1" Visibility="Collapsed" TabFocusNavigation="Cycle">
+      <Border x:Name="DetailDimmer" Background="#14000000"/>
+      <ContentControl x:Name="DetailHost" Margin="12" HorizontalAlignment="Right"
+                      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+    </Grid>
+  </Grid>
+</Window>

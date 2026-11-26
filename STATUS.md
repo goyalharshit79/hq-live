@@ -1,21 +1,26 @@
-# HQ Live — STATUS
+﻿# HQ Live - STATUS
 
 ## State
-Phase 1 (spec) done: SPEC.md written. Toolchain: .NET 10 SDK being installed on A.
-Discovery verified source formats on A and B (Claude, Codex, OpenCode sqlite, worker-jobs meta.json).
+Feature-complete on branch `feat/v1` (not merged to main yet).
+- Collectors unattended on A and B (tasks HQLive-Collector-A/B); A pulls B every 30 s -> agents.json. Steady pass A ~145 ms, B ~160 ms.
+- App installed to %LOCALAPPDATA%\Programs\HQLive with Start menu shortcut "HQ Live". Liquid-glass design + live Canvas.
+- Verified: subagent visible in 13 s and moves to finished; Codex tasks live; B offline shown within seconds and toast delivered; agent-finished toasts; 34 clean launches.
+- statusLine writes limits.json; brief skill + weekday task use E:\HQ and no longer publish the artifact.
+- Tests: collector 60 pytest, app 94 xUnit.
 
 ## Next
-- Test-build an empty WinUI 3 app with `dotnet build` (no VS Build Tools).
-- Phase 2 via Codex: collector core + Claude/Codex parsers; WinUI app (parallel); then OpenCode/jobs/orch, pull/merge, statusLine, task scripts.
+- Ask Harshit: merge feat/v1 -> main; reboot test (collectors + app come back); turn on "Start with Windows" in Settings if wanted.
+- Canvas revision 2 shipped (tool glyph/tint, legend, capsule toolbar, calmer motion); dark glass outline fixed.
+- Not checked by eye: tray icon badge/tooltip/menu and compact pill (Do Not Disturb hid toast banners).
 
 ## Due
 None set.
 
 ## Blockers
-None.
+None. Claude limits refresh only while a Claude Code CLI session renders the status line (desktop sessions do not).
 
 ## Decisions
-Replaces the Work HQ artifact dashboard (brief stops publishing in Phase 4). .NET 10, compact pill yes, 15 s / 30 s cadence, 14-day history, limits from new statusLine + desktop file.
+Replaces the Work HQ artifact dashboard. .NET 10. Compact pill yes. Collector 15 s, pull 30 s, 14-day history. Liquid-glass design with Win2D; refraction as a masked lens-edge band (DisplacementMap unsupported by the compositor).
 
 ## Last session
-2026-11-25: discovery, decisions, SPEC.md, repo init.
+2026-11-25: built, reviewed, redesigned, canvas added, installed. History in docs/PROGRESS_ARCHIVE.md.
