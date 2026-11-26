@@ -7,6 +7,7 @@ v1 merged to `main` (2026-11-26); feat/v1 kept.
 - Verified: subagent visible in 13 s and moves to finished; Codex tasks live; B offline shown within seconds and toast delivered; agent-finished toasts; 34 clean launches.
 - statusLine writes limits.json; brief skill + weekday task use E:\HQ and no longer publish the artifact.
 - Tests: collector 60 pytest, app 94 xUnit.
+- 2026-11-26: freeze-and-close crash fixed (Win2D "same factory" COMException; one device per compositor, capped lens retries, serialized crash log). Merged to main; 3x stress runs survived. Crash log: %LOCALAPPDATA%\HQLive\logs\app.log.
 
 ## Next
 - Reboot test passed 2026-11-26 10:50 (collector task back, fresh snapshot, B pulled). Check: powershell -ExecutionPolicy Bypass -File scripts\check-after-reboot.ps1. "Start with Windows" is off (user's choice).
