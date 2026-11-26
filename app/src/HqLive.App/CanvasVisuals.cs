@@ -1,6 +1,5 @@
 ﻿using HqLive.App.Controls;
 using HqLive.Core;
-using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.UI;
@@ -220,7 +219,7 @@ internal sealed class CanvasNodeVisual : CanvasVisual
                     float angle = MathF.Tau * i / 4 - MathF.PI / 2;
                     return Middle + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * Radius;
                 }).ToArray();
-                using (var builder = new CanvasPathBuilder(CanvasDevice.GetSharedDevice()))
+                using (var builder = new CanvasPathBuilder(GraphicsDevices.Device))
                 {
                     builder.BeginFigure(Vector2.Lerp(corners[0], corners[^1], .18f));
                     for (int i = 0; i < 4; i++)
