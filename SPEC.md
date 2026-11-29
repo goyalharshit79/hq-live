@@ -380,6 +380,8 @@ OpenCode uses its own `cost` (cost_source `source`). UI always labels costs "est
   `SettingsStore` (JSON at `%LOCALAPPDATA%\HQLive\settings.json`).
 - `HqLive.Core.Tests`: xUnit; tests against `docs\sample-agents.json`, a generated sample sqlite, and a sample
   dashboard-data.json/office.json (copied and anonymised from real files).
+- Startup reads the active and recent runs, limits, and precomputed totals from the collector snapshot. Overview queries only today's SQL aggregate if the snapshot lacks it. Projects loads today and seven-day aggregates, Projects and Today load hub inputs, and Canvas loads pricing when opened. Debounced file notifications and periodic metadata checks refresh changed inputs.
+- Agents queries 50 runs per page from SQLite, with filters applied before paging and results ordered by update time and ID. The grouped ListView keeps its virtualizing panel, and the app releases its current page when leaving Agents.
 - Build: `dotnet build app\HqLive.sln -c Release`; publish: `dotnet publish app\src\HqLive.App -c Release -o E:\HQ\live\dist\HQLive`.
 
 ### 5.2 Data flow

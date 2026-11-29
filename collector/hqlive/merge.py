@@ -34,7 +34,9 @@ def merge(config):
             limits["claude"] = claude
         codex = [data.get("limits", {}).get("codex") for data in (local, worker)]
         samples = [sample for sample in codex if sample and sample.get("as_of")]
-        if samples:
+        if codex[0] and codex[0].get("source") == "account":
+            limits["codex"] = codex[0]
+        elif samples:
             limits["codex"] = max(samples, key=lambda sample: local_time(sample["as_of"]))
         a_state = local.get("machines", {}).get("A", {
             "online": False, "last_seen": None, "offline_since": None, "stale": False,

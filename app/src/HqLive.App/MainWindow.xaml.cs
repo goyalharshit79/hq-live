@@ -26,6 +26,8 @@ internal sealed partial class MainWindow : Window
     private FrameworkElement? staleBadge;
     private TextBlock? collectorMessage;
     private bool recentExpanded;
+    private bool pageRefreshPending;
+    private bool hidden;
     public bool HideOnClose { get; set; }
 
     public MainWindow(LiveViewModel model)
@@ -69,6 +71,12 @@ internal sealed partial class MainWindow : Window
     public void Open(bool settings = false)
     {
         if (settings) Navigate("Settings");
+        if (hidden)
+        {
+            hidden = false;
+            ShowPage();
+        }
+        else model.SetPage(currentPage);
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
             presenter.Restore();
         AppWindow.Show();
@@ -104,35 +112,94 @@ internal sealed partial class MainWindow : Window
         StopDetailMotion();
     }
 
-    private void ShowPage()
+    private void EnterHidden()
     {
-        historyVersion++;
+        if (hidden) return;
+        hidden = true;
+        pageRefreshPending = false;
+        model.SetPage(null);
+        ReleaseHistory();
+        ClearPage();
+        // Release the COM wrappers so the native composition resources behind the glass go with them.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!hidden) return;
+            Root.UpdateLayout();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        });
+    }
+
+    private void ClearPage()
+    {
         liveRows.Clear();
-        historyRows.Clear();
+        updateLimits.Clear();
         liveLabel = collectorMessage = null;
         staleBadge = null;
         CloseDetail();
+        Page.Content = null;
+    }
+
+    private void ShowPage()
+    {
+        pageRefreshPending = false;
+        if (currentPage != "Agents") ReleaseHistory();
+        ClearPage();
         Page.Content = currentPage switch
         {
             "Canvas" => new LiveCanvas(model, OpenDetail, OpenHandoff),
             "Agents" => BuildAgents(),
-            "Projects" => BuildProjects(),
-            "Today" => BuildToday(),
+            "Projects" when model.Hub is not null && model.HistoryTotals is not null => BuildProjects(),
+            "Today" when model.Hub is not null => BuildToday(),
+            "Projects" or "Today" => Name(new ProgressRing
+            {
+                IsActive = true, HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }, $"Loading {currentPage}"),
+            "Agent Rules" => BuildAgentRules(),
             "Settings" => BuildSettings(),
             _ => BuildOverview()
         };
         VisualPreferences.Fade(Page, 180);
+        model.SetPage(currentPage);
         Tick();
+    }
+
+    private void RefreshPage(LiveChanges changes)
+    {
+        if (hidden) return;
+        bool refresh = currentPage switch
+        {
+            "Overview" => (changes & (LiveChanges.Overview | LiveChanges.Usage)) != 0,
+            "Projects" => (changes & (LiveChanges.Hub | LiveChanges.Usage)) != 0 ||
+                (model.HistoryTotals is null && changes.HasFlag(LiveChanges.Snapshot)),
+            "Today" => changes.HasFlag(LiveChanges.Hub),
+            "Agents" => changes.HasFlag(LiveChanges.History),
+            _ => false
+        };
+        if (refresh) RefreshPage();
+        else Tick();
     }
 
     private void RefreshPage()
     {
+        if (hidden) return;
+        if (DetailIsOpen)
+        {
+            pageRefreshPending = true;
+            Tick();
+            return;
+        }
+        pageRefreshPending = false;
         switch (currentPage)
         {
             case "Overview": Rebuild(BuildOverview); break;
             case "Projects": Rebuild(BuildProjects); break;
             case "Today": Rebuild(BuildToday); break;
-            case "Agents": _ = QueryHistoryAsync(); break;
+            case "Agents":
+                if (searchDebounce?.IsRunning != true) _ = QueryHistoryAsync(historyOffset);
+                break;
         }
         Tick();
     }
@@ -170,6 +237,7 @@ internal sealed partial class MainWindow : Window
 
     private void Tick()
     {
+        if (hidden) return;
         if (liveLabel is not null)
             liveLabel.Text = model.Snapshot is null ? "No data yet" :
                 model.Snapshot.GeneratedAt is null ? "Live \u00B7 update time unavailable" :
@@ -178,6 +246,7 @@ internal sealed partial class MainWindow : Window
             staleBadge.Visibility = model.Snapshot?.GeneratedAt is { } generated && model.Now - generated > TimeSpan.FromSeconds(60)
                 ? Visibility.Visible : Visibility.Collapsed;
         UpdateCollector();
+        foreach (var update in updateLimits) update();
         foreach (var row in liveRows.Concat(historyRows)) row.Tick(model.Now);
         if (detailElapsed is not null && DetailIsOpen && detailRun is not null)
             detailElapsed.Text = DurationFor(detailRun);

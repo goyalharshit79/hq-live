@@ -71,6 +71,31 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public void SearchPageBoundsResultsAndAppliesFiltersBeforePagination()
+    {
+        var first = repository.SearchPage(new(), 2);
+        Assert.Equal(new[] { "c", "a" }, first.Runs.Select(run => run.Id));
+        Assert.True(first.HasMore);
+
+        var last = repository.SearchPage(new(), 2, 2);
+        Assert.Equal("b", Assert.Single(last.Runs).Id);
+        Assert.False(last.HasMore);
+        Assert.Empty(repository.SearchPage(new(), 2, 4).Runs);
+
+        var filtered = repository.SearchPage(new(Tool: "CLAUDE"), 1, 1);
+        Assert.Equal("a", Assert.Single(filtered.Runs).Id);
+        Assert.False(filtered.HasMore);
+    }
+
+    [Fact]
+    public void TotalsCanSkipTheWeeklyWindow()
+    {
+        var totals = repository.Totals(Today, includeWeek: false);
+        Assert.Equal(1200, Assert.IsType<UsagePeriod>(totals.Today).ByTool["claude"].Total);
+        Assert.Null(totals.Last7d);
+    }
+
+    [Fact]
     public void TotalsUseDailyDeltasAndInclusiveSevenDays()
     {
         SnapshotTotals totals = repository.Totals(Today);

@@ -7,7 +7,11 @@ from ..util import excerpt, local_time, pid_alive, read_json
 
 _TYPES = ("assistant", "user", "attachment", "system", "custom-title", "agent-name")
 _ACTIVITY_TYPES = ("assistant", "user", "attachment")
-_PARSER_VERSION = 2  # Rebuild checkpoints that may have stored placeholder models.
+_PARSER_VERSION = 3  # Rebuild checkpoints to recover launch timestamps.
+_LAUNCH_COMMANDS = (
+    ("codex", re.compile(r"\bcodex-companion\b|\bcodex\s+(?:exec|e)\b")),
+    ("opencode", re.compile(r"\bopencode\s+run\b")),
+)
 _JSON_TOKENS = re.compile(rb'"(?:[^"\\]++|\\.)*+"|[\[\]{}:,]')
 _TAGS = {
     name: re.compile(r"<" + name + r"\s*>(.*?)</" + name + r"\s*>", re.DOTALL | re.IGNORECASE)
@@ -69,9 +73,18 @@ def _assistant(agg, line, message, stamp):
                     continue
                 seen_tools[block_id] = True
             agg["tool_calls"] = agg.get("tool_calls", 0) + 1
-            if block_id and block.get("name") == "Agent":
+            name = block.get("name")
+            if block_id and name == "Agent":
                 agg.setdefault("agent_tasks", {})[block_id] = excerpt(
                     (block.get("input") or {}).get("prompt"), 500)
+            if stamp and name in ("Bash", "PowerShell"):
+                command = (block.get("input") or {}).get("command")
+                if isinstance(command, str):
+                    for tool, pattern in _LAUNCH_COMMANDS:
+                        if pattern.search(command):
+                            launches = agg.setdefault("launches", [])
+                            launches.append([stamp, tool])
+                            del launches[:-200]
 
 
 def _root_type(raw):
@@ -221,6 +234,8 @@ def _run(ctx, result, path, stat, agg, live, by_path):
             meta = ctx.state.cached(path.with_suffix(".meta.json"), _meta, {}, owner=str(path)) or {}
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             ctx.errors.append(f"claude metadata: {type(exc).__name__}")
+        if isinstance(meta.get("agentType"), str):
+            agg = dict(agg, entrypoint=meta["agentType"])
         task = parent_data.get("agent_tasks", {}).get(meta.get("toolUseId"))
         if task is not None:
             agg = dict(agg, task=task)
@@ -241,5 +256,7 @@ def _run(ctx, result, path, stat, agg, live, by_path):
                    model_fallback=_real_model(meta.get("model")), ended=notice[2] if notice else None)
     if parent:
         parent.children.append(run.id)
+    if agg.get("launches"):
+        result.extra.setdefault("launches", {})[run.id] = agg["launches"]
     append_run(ctx, result, run, agg)
     return run

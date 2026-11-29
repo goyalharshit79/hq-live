@@ -81,5 +81,9 @@ internal static class GraphicsDevices
         InvalidateSurfaces();
     }
 
-    private static void InvalidateSurfaces() => SurfacesInvalidated?.Invoke();
+    private static void InvalidateSurfaces()
+    {
+        GlassPane.ClearFactories();
+        SurfacesInvalidated?.Invoke();
+    }
 }

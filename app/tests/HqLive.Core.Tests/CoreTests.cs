@@ -8,6 +8,18 @@ public sealed class CoreTests
     private static string Fixtures => Path.Combine(AppContext.BaseDirectory, "Fixtures");
 
     [Fact]
+    public void RemainingQuotaExpiresAtResetAndRejectsInvalidUsage()
+    {
+        var now = DateTimeOffset.Parse("2026-11-26T08:00:00Z");
+        var window = new LimitWindow(79, now.AddMinutes(1), 300);
+        Assert.Equal(21, window.RemainingAt(now));
+        Assert.Null(window.RemainingAt(now.AddMinutes(1)));
+        Assert.Equal(0, (window with { UsedPct = 100 }).RemainingAt(now));
+        Assert.Null((window with { UsedPct = 101 }).RemainingAt(now));
+        Assert.Equal(21, (window with { ResetsAt = null }).RemainingAt(now));
+    }
+
+    [Fact]
     public async Task SnapshotPrefersMergeAndFallsBackToMachineA()
     {
         using var folder = new TemporaryFolder();

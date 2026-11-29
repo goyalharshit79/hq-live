@@ -9,6 +9,12 @@ using Windows.UI;
 
 namespace HqLive.App;
 
+[Flags]
+internal enum LiveChanges
+{
+    None = 0, Snapshot = 1, Hub = 2, Prices = 4, Usage = 8, History = 16, Overview = 32
+}
+
 internal sealed partial class LiveViewModel : ObservableObject, IDisposable
 {
     private readonly DispatcherQueue dispatcher;
@@ -23,6 +29,10 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, DateTimeOffset> delivered = new();
     private readonly List<FileSystemWatcher> watchers = [];
     private readonly CancellationTokenSource lifetime = new();
+    private ReadFrame frame = new();
+    private string? page;
+    private int pageVersion;
+    private bool started;
     private bool refreshing;
     private bool pending;
     private bool disposed;
@@ -36,14 +46,24 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string? ReadError { get; private set; }
     [ObservableProperty] public partial DateTimeOffset Now { get; private set; }
 
-    public event Action? Refreshed;
+    public event Action<LiveChanges>? Refreshed;
     public event Action? Ticked;
     public event Action<NotificationEvent>? Notification;
     public string HistoryPath => Path.Combine(Settings.DataFolder, "usage.sqlite");
     public int RunningCount => Snapshot?.Running.Count(run => run.Status == "running") ?? 0;
     public int WaitingCount => Snapshot?.Running.Count(run => run.Status == "waiting") ?? 0;
-    public string FiveHour => Formatters.Percent(Snapshot?.Limits?.Claude?.FiveHour?.UsedPct);
-    public string TrayText => $"{RunningCount} running · 5-hour {FiveHour}";
+    public string ClaudeRemaining
+    {
+        get
+        {
+            var limits = Snapshot?.Limits?.Claude;
+            var window = limits?.FiveHour;
+            var stamp = window?.CapturedAt ?? limits?.AsOf;
+            return stamp is { } captured && Now - captured <= TimeSpan.FromMinutes(5)
+                && window?.RemainingAt(Now) is { } left ? $"{Formatters.Percent(left)} left" : "—";
+        }
+    }
+    public string TrayText => $"{RunningCount} running · Claude 5h {ClaudeRemaining}";
 
     public LiveViewModel(DispatcherQueue dispatcher)
     {
@@ -76,9 +96,34 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
 
     public async Task StartAsync()
     {
+        started = true;
         RestartMonitoring();
         tickTimer.Start();
         await RefreshAsync();
+    }
+
+    public void SetPage(string? value)
+    {
+        if (page == value) return;
+        page = value;
+        pageVersion++;
+        frame = frame with { History = null };
+        if (page is not ("Projects" or "Today"))
+        {
+            Hub = null;
+            frame = frame with { Hub = null };
+        }
+        if (page != "Canvas")
+        {
+            CanvasPrices = null;
+            frame = frame with { Prices = null };
+        }
+        if (page != "Projects")
+        {
+            HistoryTotals = null;
+            frame = frame with { Usage = null };
+        }
+        if (started) _ = RefreshAsync();
     }
 
     public async Task UpdateSettingsAsync(Func<AppSettings, AppSettings> change, bool skipUnchanged = false)
@@ -92,11 +137,19 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
             bool newDataFolder = candidate.DataFolder != Settings.DataFolder;
             bool monitoringChanged = newDataFolder || candidate.HubFolder != Settings.HubFolder ||
                 candidate.RefreshIntervalSeconds != Settings.RefreshIntervalSeconds;
+            string previousHubFolder = Settings.HubFolder;
             Settings = candidate;
             if (newDataFolder)
             {
                 Snapshot = null;
                 HistoryTotals = null;
+                CanvasPrices = null;
+                frame = frame with { Snapshot = null, Usage = null, Prices = null, History = null };
+            }
+            if (candidate.HubFolder != previousHubFolder)
+            {
+                Hub = null;
+                frame = frame with { Hub = null };
             }
             if (monitoringChanged)
             {
@@ -158,13 +211,26 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
             {
                 pending = false;
                 var settings = Settings;
-                var frame = await Task.Run(() => ReadFrameAsync(settings, lifetime.Token), lifetime.Token);
+                var requestedPage = page;
+                int requestedVersion = pageVersion;
+                var previous = frame;
+                var next = await Task.Run(() => ReadFrameAsync(settings, requestedPage, previous, lifetime.Token), lifetime.Token);
                 if (disposed) return;
-                if (settings.DataFolder != Settings.DataFolder || settings.HubFolder != Settings.HubFolder)
-                    continue;
+                if (settings.DataFolder != Settings.DataFolder || settings.HubFolder != Settings.HubFolder ||
+                    requestedVersion != pageVersion) continue;
 
                 Now = DateTimeOffset.Now;
-                if (frame.Snapshot is { } current)
+                frame = next;
+                var changes = LiveChanges.None;
+                if (!ReferenceEquals(previous.Snapshot, next.Snapshot)) changes |= LiveChanges.Snapshot;
+                if (!ReferenceEquals(previous.Hub, next.Hub)) changes |= LiveChanges.Hub;
+                if (!ReferenceEquals(previous.Prices, next.Prices)) changes |= LiveChanges.Prices;
+                if (!ReferenceEquals(previous.Usage, next.Usage)) changes |= LiveChanges.Usage;
+                if (previous.History != next.History || (requestedPage == "Agents" && previous.Day != next.Day))
+                    changes |= LiveChanges.History;
+                if (previous.Day != next.Day || !OverviewMatches(previous.Snapshot?.Value, next.Snapshot?.Value))
+                    changes |= LiveChanges.Overview;
+                if (changes.HasFlag(LiveChanges.Snapshot) && next.Snapshot is { Error: null, Value: { } current })
                 {
                     foreach (string key in delivered.Where(item => item.Value < Now).Select(item => item.Key).ToArray())
                         delivered.Remove(key);
@@ -180,14 +246,16 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
                         _ = RememberLimitNotificationsAsync(notifications, reset);
                     Snapshot = current;
                 }
-                else if (frame.SnapshotError is null)
+                else if (changes.HasFlag(LiveChanges.Snapshot) && next.Snapshot?.Error is null)
                     Snapshot = null;
 
-                Hub = frame.Hub;
-                CanvasPrices = frame.Prices;
-                HistoryTotals = frame.Totals;
-                ReadError = frame.SnapshotError ?? frame.HistoryError ?? frame.Hub.Errors.FirstOrDefault();
-                Refreshed?.Invoke();
+                Hub = next.Hub?.Value;
+                CanvasPrices = next.Prices?.Value;
+                HistoryTotals = next.Usage?.Value;
+                string? error = next.Snapshot?.Error ?? next.Usage?.Error ?? next.Hub?.Value?.Errors.FirstOrDefault();
+                if (ReadError != error) changes |= LiveChanges.Overview;
+                ReadError = error;
+                if (changes != LiveChanges.None) Refreshed?.Invoke(changes);
             } while (pending);
         }
         catch (OperationCanceledException) when (disposed) { }
@@ -213,27 +281,98 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task<ReadFrame> ReadFrameAsync(AppSettings settings, CancellationToken cancellation)
+    private async Task<ReadFrame> ReadFrameAsync(AppSettings settings, string? requestedPage, ReadFrame previous,
+        CancellationToken cancellation)
     {
-        var hubTask = hubReader.ReadAsync(settings.HubFolder, cancellation);
-        Snapshot? snapshot = null;
-        CanvasPrices? prices = null;
-        SnapshotTotals? totals = null;
-        string? snapshotError = null;
-        string? historyError = null;
-        try { snapshot = await reader.ReadAsync(settings.DataFolder, cancellation); }
-        catch (Exception error) when (IsReadError(error)) { snapshotError = $"Snapshot: {error.Message}"; }
-        try { prices = await LocalJson.ReadAsync<CanvasPrices>(Path.Combine(settings.DataFolder, "prices.json"), cancellation); }
-        catch (Exception error) when (IsReadError(error)) { /* The canvas falls back to model names. */ }
+        string folder = settings.DataFolder;
+        DateOnly today = DateOnly.FromDateTime(DateTime.Today);
+        var merged = Version(folder, "agents.json");
+        var snapshotStamp = new InputVersion(merged, merged.Length < 0 ? Version(folder, "agents-A.json") : null);
+        var snapshot = await ReadAsync(previous.Snapshot, snapshotStamp,
+            () => reader.ReadAsync(folder, cancellation), "Snapshot");
 
-        try
+        ReadPart<HubData>? hub = null;
+        if (requestedPage is "Projects" or "Today")
         {
-            var history = new HistoryRepository(Path.Combine(settings.DataFolder, "usage.sqlite"));
-            if (history.Exists) totals = history.Totals(DateOnly.FromDateTime(DateTime.Today));
+            var hubStamp = new InputVersion(Version(settings.HubFolder, "dashboard-data.json"),
+                Version(settings.HubFolder, "office.json"));
+            hub = await ReadAsync(previous.Hub, hubStamp,
+                async () => await hubReader.ReadAsync(settings.HubFolder, cancellation), "Hub");
         }
-        catch (Exception error) when (IsReadError(error)) { historyError = $"History: {error.Message}"; }
 
-        return new(snapshot, await hubTask, totals, prices, snapshotError, historyError);
+        ReadPart<CanvasPrices>? prices = null;
+        if (requestedPage == "Canvas")
+        {
+            var pricesStamp = new InputVersion(Version(folder, "prices.json"));
+            prices = await ReadAsync(previous.Prices, pricesStamp,
+                () => LocalJson.ReadAsync<CanvasPrices>(pricesStamp.Primary.Path, cancellation), "Prices");
+        }
+
+        bool week = requestedPage == "Projects";
+        bool needUsage = week || (requestedPage == "Overview" && snapshot.Value?.Totals?.Today is null);
+        InputVersion? history = null;
+        ReadPart<SnapshotTotals>? usage = null;
+        if (needUsage || requestedPage == "Agents")
+        {
+            history = new InputVersion(Version(folder, "usage.sqlite"), Version(folder, "usage.sqlite-wal"));
+            if (needUsage)
+            {
+                var usageStamp = history with { Day = today, IncludeWeek = week };
+                var repository = new HistoryRepository(history.Primary.Path);
+                usage = await ReadAsync(previous.Usage, usageStamp,
+                    () => Task.FromResult(repository.Exists ? repository.Totals(today, includeWeek: week) : null), "History");
+            }
+        }
+
+        return new(snapshot, hub, prices, usage, history, today);
+    }
+
+    private static async Task<ReadPart<T>> ReadAsync<T>(ReadPart<T>? previous, InputVersion input,
+        Func<Task<T?>> read, string name) where T : class
+    {
+        if (previous is { Error: null } && previous.Input == input &&
+            previous.Value is not HubData { Errors.Count: > 0 }) return previous;
+        try { return new(input, await read(), null); }
+        catch (Exception error) when (IsReadError(error))
+        {
+            return new(input, previous?.Value, $"{name}: {error.Message}");
+        }
+    }
+
+    private static FileVersion Version(string folder, string name)
+    {
+        string path = Path.Combine(folder, name);
+        var info = new FileInfo(path);
+        try { if (info.Exists) return new(path, info.LastWriteTimeUtc, info.Length); }
+        catch (Exception error) when (IsReadError(error)) { } // The collector may be replacing the file.
+        return new(path, default, -1);
+    }
+
+    private static bool OverviewMatches(Snapshot? previous, Snapshot? next)
+    {
+        if (ReferenceEquals(previous, next)) return true;
+        if (previous is null || next is null || previous.Limits != next.Limits) return false;
+        return previous.Machines.Count == next.Machines.Count &&
+            previous.Machines.All(item => next.Machines.TryGetValue(item.Key, out var state) &&
+                (item.Value.Online, item.Value.Stale, item.Value.OfflineSince, item.Value.CollectorOk) ==
+                (state.Online, state.Stale, state.OfflineSince, state.CollectorOk)) &&
+            SameRuns(previous.Running, next.Running) && SameRuns(previous.RecentFinished, next.RecentFinished) &&
+            SameUsage(previous.Totals?.Today, next.Totals?.Today);
+
+        static bool SameRuns(IReadOnlyList<Run> left, IReadOnlyList<Run> right) =>
+            left.Count == right.Count && left.Zip(right).All(pair =>
+                pair.First with { Children = [], Models = [] } == pair.Second with { Children = [], Models = [] } &&
+                pair.First.Children.SequenceEqual(pair.Second.Children) && pair.First.Models.SequenceEqual(pair.Second.Models));
+
+        static bool SameUsage(UsagePeriod? left, UsagePeriod? right)
+        {
+            if (left is null || right is null) return left == right;
+            var bestLeft = left.ByProject.MaxBy(item => item.Total);
+            var bestRight = right.ByProject.MaxBy(item => item.Total);
+            return (bestLeft?.Project, bestLeft?.Total) == (bestRight?.Project, bestRight?.Total) &&
+                left.ByTool.Count == right.ByTool.Count &&
+                left.ByTool.All(item => right.ByTool.GetValueOrDefault(item.Key) == item.Value);
+        }
     }
 
     internal static bool IsReadError(Exception error) =>
@@ -249,8 +388,13 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
         foreach (var watcher in watchers) watcher.Dispose();
     }
 
-    private sealed record ReadFrame(Snapshot? Snapshot, HubData Hub, SnapshotTotals? Totals, CanvasPrices? Prices,
-        string? SnapshotError, string? HistoryError);
+    private sealed record FileVersion(string Path, DateTime WriteTime, long Length);
+    private sealed record InputVersion(FileVersion Primary, FileVersion? Secondary = null,
+        DateOnly? Day = null, bool IncludeWeek = false);
+    private sealed record ReadPart<T>(InputVersion Input, T? Value, string? Error);
+    private sealed record ReadFrame(ReadPart<Snapshot>? Snapshot = null, ReadPart<HubData>? Hub = null,
+        ReadPart<CanvasPrices>? Prices = null, ReadPart<SnapshotTotals>? Usage = null,
+        InputVersion? History = null, DateOnly Day = default);
 }
 
 internal sealed class RunRow(Run run, int depth) : ObservableObject

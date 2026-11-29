@@ -4,6 +4,7 @@ namespace HqLive.Core;
 
 public sealed record RunFilter(string? Text = null, string? Tool = null, string? Machine = null,
     string? Project = null, string? Status = null, string? Model = null, DateOnly? From = null, DateOnly? Through = null);
+public sealed record RunPage(IReadOnlyList<Run> Runs, bool HasMore);
 public sealed record HistoryFacet(string Tool, string Machine, string Project, string Status, string Model);
 
 public sealed class HistoryRepository(string path)
@@ -16,7 +17,18 @@ public sealed class HistoryRepository(string path)
 
     public bool Exists => File.Exists(path);
 
-    public IReadOnlyList<Run> Search(RunFilter filter)
+    public IReadOnlyList<Run> Search(RunFilter filter) => Search(filter, null, 0);
+
+    public RunPage SearchPage(RunFilter filter, int limit, int offset = 0)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        ArgumentOutOfRangeException.ThrowIfEqual(limit, int.MaxValue);
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        var runs = Search(filter, limit + 1, offset);
+        return runs.Count > limit ? new(runs.Take(limit).ToArray(), true) : new(runs, false);
+    }
+
+    private IReadOnlyList<Run> Search(RunFilter filter, int? limit, int offset)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
@@ -41,6 +53,12 @@ public sealed class HistoryRepository(string path)
 
         string where = conditions.Count == 0 ? "" : " WHERE " + string.Join(" AND ", conditions);
         command.CommandText = $"SELECT {RunColumns} FROM runs{where} ORDER BY julianday(updated_at) DESC, id";
+        if (limit is int count)
+        {
+            command.CommandText += " LIMIT $limit OFFSET $offset";
+            command.Parameters.AddWithValue("$limit", count);
+            command.Parameters.AddWithValue("$offset", offset);
+        }
         return ReadRuns(command);
 
         void Match(string column, string? value)
@@ -82,10 +100,10 @@ public sealed class HistoryRepository(string path)
         return ReadRuns(command);
     }
 
-    public SnapshotTotals Totals(DateOnly today)
+    public SnapshotTotals Totals(DateOnly today, bool includeWeek = true)
     {
         using var connection = Open();
-        return new(ReadPeriod(today), ReadPeriod(today.AddDays(-6)));
+        return new(ReadPeriod(today), includeWeek ? ReadPeriod(today.AddDays(-6)) : null);
 
         UsagePeriod ReadPeriod(DateOnly from)
         {

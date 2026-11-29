@@ -298,9 +298,8 @@ public sealed class GlassPane : ContentControl
         if (!blurSupported) return null;
         try
         {
-            using var blur = Blur(Variant switch { GlassVariant.Thin => 14, GlassVariant.Thick => 36, _ => 24 });
-            using var factory = compositor.CreateEffectFactory(blur);
-            return BindBackdrop(compositor, factory);
+            float amount = Variant switch { GlassVariant.Thin => 14, GlassVariant.Thick => 36, _ => 24 };
+            return BindBackdrop(compositor, Factory(compositor, "blur", amount, () => Blur(amount)));
         }
         catch (Exception error) when (IsGraphicsError(error))
         {
@@ -326,16 +325,13 @@ public sealed class GlassPane : ContentControl
             var mask = Own(compositor.CreateSurfaceBrush(surface));
             mask.Stretch = CompositionStretch.Fill;
 
-            using var blur = Blur(10);
             var edge = Own(compositor.CreateMaskBrush());
             edge.Mask = mask;
             if (edgeEffect == EdgeEffect.ExposureAndSaturation)
             {
                 try
                 {
-                    using var exposure = new ExposureEffect { Source = blur, Exposure = .20f };
-                    using var factory = compositor.CreateEffectFactory(exposure);
-                    edge.Source = BindBackdrop(compositor, factory);
+                    edge.Source = BindBackdrop(compositor, Factory(compositor, "edge-exposure", 10, () => new ExposureEffect { Source = Blur(10), Exposure = .20f }));
                 }
                 catch (Exception error) when (IsGraphicsError(error))
                 {
@@ -346,8 +342,7 @@ public sealed class GlassPane : ContentControl
             }
             if (edgeEffect == EdgeEffect.BlurOnly)
             {
-                using var factory = compositor.CreateEffectFactory(blur);
-                edge.Source = BindBackdrop(compositor, factory);
+                edge.Source = BindBackdrop(compositor, Factory(compositor, "edge-blur", 10, () => Blur(10)));
             }
             if (!edgeEffectLogged)
             {
@@ -397,6 +392,25 @@ public sealed class GlassPane : ContentControl
         resize.Stop();
         resize.Interval = TimeSpan.FromMilliseconds(milliseconds);
         resize.Start();
+    }
+
+    // Factories are shared across panes and renders, so they are never owned or disposed by a pane.
+    private static readonly Dictionary<(Compositor, string, float), CompositionEffectFactory> factories = [];
+
+    internal static void ClearFactories() => factories.Clear();
+
+    private static CompositionEffectFactory Factory(Compositor compositor, string kind, float amount,
+        Func<Windows.Graphics.Effects.IGraphicsEffect> effect)
+    {
+        var key = (compositor, kind, amount);
+        if (!factories.TryGetValue(key, out var factory))
+        {
+            var source = effect();
+            factory = compositor.CreateEffectFactory(source);
+            (source as IDisposable)?.Dispose();
+            factories.Add(key, factory);
+        }
+        return factory;
     }
 
     private static GaussianBlurEffect Blur(float amount) => new()
