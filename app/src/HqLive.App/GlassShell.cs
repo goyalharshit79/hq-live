@@ -38,6 +38,7 @@ internal sealed partial class MainWindow
         menu.Children.Add(Item("Agents", "\uE716"));
         menu.Children.Add(Item("Projects", "\uE8B7"));
         menu.Children.Add(Item("Today", "\uE787"));
+        menu.Children.Add(Item("Agent Rules", "\uE8A5"));
         var settings = Item("Settings", "\uE713");
         Grid.SetRow(settings, 1);
         sidebar.Children.Add(settings);
@@ -182,5 +183,9 @@ internal sealed partial class MainWindow
         detailVersion++;
         if (detailOrigin is Control control) control.Focus(FocusState.Keyboard);
         detailOrigin = null;
+        detailRun = null;
+        detailElapsed = null;
+        DetailBody.Children.Clear();
+        if (pageRefreshPending) RefreshPage();
     }
 }

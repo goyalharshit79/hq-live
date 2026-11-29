@@ -10,7 +10,13 @@ namespace HqLive.App;
 
 internal sealed partial class MainWindow
 {
+    private const int HistoryPageSize = 50;
     private readonly List<RunRow> historyRows = [];
+    private int historyOffset;
+    private DateOnly historyGroupDay;
+    private Button? olderRuns;
+    private Button? newerRuns;
+    private StackPanel? historyPaging;
     private readonly Dictionary<string, ListView> filters = new();
     private int historyVersion;
     private DispatcherQueueTimer? searchDebounce;
@@ -84,8 +90,15 @@ internal sealed partial class MainWindow
         clear.CornerRadius = new CornerRadius(18);
         filterGrid.Children.Add(FilterCapsule(clear));
         resultStatus = Secondary("Reading history\u2026");
+        newerRuns = ActionButton("Newer", () => _ = QueryHistoryAsync(Math.Max(0, historyOffset - HistoryPageSize)), "Newer runs");
+        olderRuns = ActionButton("Older", () => _ = QueryHistoryAsync(historyOffset + HistoryPageSize), "Older runs");
+        newerRuns.IsEnabled = olderRuns.IsEnabled = false;
+        var paging = historyPaging = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        paging.Children.Add(newerRuns);
+        paging.Children.Add(olderRuns);
+        paging.Visibility = Visibility.Collapsed;
         var header = Stack(Text("Agents", "Title"),
-            Card(search, new Thickness(4), GlassVariant.Thin, refracts: false, radius: 22), filterGrid, resultStatus);
+            Card(search, new Thickness(4), GlassVariant.Thin, refracts: false, radius: 22), filterGrid, resultStatus, paging);
 
         results = Name(new ListView
         {
@@ -124,7 +137,6 @@ internal sealed partial class MainWindow
         emptyHistory.Visibility = Visibility.Collapsed;
         Grid.SetRow(emptyHistory, 1);
         page.Children.Add(emptyHistory);
-        _ = QueryHistoryAsync();
         return page;
 
         object? FocusManagerForResults() => results.XamlRoot is { } root
@@ -157,6 +169,24 @@ internal sealed partial class MainWindow
         }
     }
 
+    private void ReleaseHistory()
+    {
+        historyVersion++;
+        searchDebounce?.Stop();
+        historyRows.Clear();
+        filters.Clear();
+        if (results is not null) results.ItemsSource = null;
+        results = null;
+        search = null;
+        from = through = null;
+        resultStatus = emptyHistoryMessage = null;
+        emptyHistory = historyList = null;
+        olderRuns = newerRuns = null;
+        historyPaging = null;
+        historyOffset = 0;
+        historyGroupDay = default;
+    }
+
     private sealed class HistoryDay(string heading, IEnumerable<RunRow> rows) : List<RunRow>(rows)
     {
         public string Heading { get; } = heading;
@@ -167,14 +197,19 @@ internal sealed partial class MainWindow
     private void ScheduleHistory()
     {
         if (updatingFacets || searchDebounce is null) return;
+        historyVersion++;
+        historyOffset = 0;
         searchDebounce.Stop();
         searchDebounce.Start();
     }
 
-    private async Task QueryHistoryAsync()
+    private async Task QueryHistoryAsync(int offset = 0)
     {
         if (currentPage != "Agents" || search is null || results is null || resultStatus is null) return;
         int version = ++historyVersion;
+        var previous = newerRuns!;
+        var next = olderRuns!;
+        previous.IsEnabled = next.IsEnabled = false;
         string path = model.HistoryPath;
         var fromDay = from?.Date is { } start ? DateOnly.FromDateTime(start.DateTime) : (DateOnly?)null;
         var throughDay = through?.Date is { } end ? DateOnly.FromDateTime(end.DateTime) : (DateOnly?)null;
@@ -196,10 +231,20 @@ internal sealed partial class MainWindow
                 return;
             }
 
-            var frame = await Task.Run(() => (repository.Search(filter), repository.Facets()));
+            var frame = await Task.Run(() => (Page: repository.SearchPage(filter, HistoryPageSize, offset), Facets: repository.Facets()));
             if (version != historyVersion || currentPage != "Agents") return;
-            SetRows(frame.Item1, frame.Item1.Count == 0 ? "No matching runs." : $"{frame.Item1.Count} runs · newest updated first");
-            UpdateFacets(frame.Item2);
+            if (frame.Page.Runs.Count == 0 && offset > 0)
+            {
+                await QueryHistoryAsync();
+                return;
+            }
+            historyOffset = offset;
+            previous.IsEnabled = offset > 0;
+            next.IsEnabled = frame.Page.HasMore;
+            string range = offset == 0 && !frame.Page.HasMore ? $"{frame.Page.Runs.Count} runs" :
+                $"Runs {offset + 1}–{offset + frame.Page.Runs.Count}";
+            SetRows(frame.Page.Runs, frame.Page.Runs.Count == 0 ? "No matching runs." : $"{range} · newest updated first");
+            UpdateFacets(frame.Facets);
         }
         catch (Exception error) when (LiveViewModel.IsReadError(error))
         {
@@ -211,6 +256,7 @@ internal sealed partial class MainWindow
         void SetRows(IReadOnlyList<Run> runs, string status)
         {
             resultStatus.Text = status;
+            historyPaging!.Visibility = previous.IsEnabled || next.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
             bool any = runs.Count > 0;
             if (emptyHistory is not null && emptyHistoryMessage is not null && historyList is not null)
             {
@@ -219,13 +265,14 @@ internal sealed partial class MainWindow
                 historyList.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
                 emptyHistory.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
             }
-            if (historyRows.Select(row => row.Run with { Models = [], Children = [] })
+            var today = DateOnly.FromDateTime(model.Now.LocalDateTime);
+            if (historyGroupDay == today && historyRows.Select(row => row.Run with { Models = [], Children = [] })
                     .SequenceEqual(runs.Select(run => run with { Models = [], Children = [] }))) return;
             historyRows.Clear();
             historyRows.AddRange(runs.Select(run => Row(run)));
-            var today = model.Now.LocalDateTime.Date;
+            historyGroupDay = today;
             var groups = historyRows.GroupBy(row => (row.Run.UpdatedAt ?? row.Run.EndedAt ?? row.Run.StartedAt)
-                    ?.LocalDateTime.Date)
+                    ?.LocalDateTime is { } date ? DateOnly.FromDateTime(date) : (DateOnly?)null)
                 .Select(day => new HistoryDay(day.Key == today ? "Today" : day.Key == today.AddDays(-1) ? "Yesterday" :
                     day.Key?.ToString("ddd d MMM") ?? "Unknown date", day)).ToArray();
             results.ItemsSource = new CollectionViewSource { Source = groups, IsSourceGrouped = true }.View;

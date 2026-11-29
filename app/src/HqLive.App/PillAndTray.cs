@@ -97,7 +97,7 @@ internal sealed partial class PillWindow : Window
     public void Refresh()
     {
         summary.Text = $"{model.RunningCount} running";
-        limit.Text = $"5h {model.FiveHour.Replace("%", " %")}";
+        limit.Text = $"5h {model.ClaudeRemaining}";
         dot.IsRunning = model.RunningCount > 0;
         dot.Background = MainWindow.ThemeBrush(root, dot.IsRunning ? "RunningBrush" : "DoneBrush");
     }
@@ -195,23 +195,19 @@ internal sealed partial class PillWindow : Window
 
 internal static class TrayGlyph
 {
-    public static Drawing.Icon Render(int count)
+    public static Drawing.Icon Render(string iconPath, int count)
     {
         int[] sizes = [16, 20, 24, 32];
         var frames = new List<byte[]>();
         foreach (int size in sizes)
         {
-            using var bitmap = new Drawing.Bitmap(size, size, Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using var iconFrame = new Drawing.Icon(iconPath, size, size);
+            using var bitmap = iconFrame.ToBitmap();
             using var drawing = Drawing.Graphics.FromImage(bitmap);
             drawing.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
             drawing.ScaleTransform(size / 32f, size / 32f);
             var ink = Drawing.Color.FromArgb(242, 242, 242);
             var dark = Drawing.Color.FromArgb(35, 35, 35);
-            using var outline = new Drawing.Pen(dark, 4);
-            using var pen = new Drawing.Pen(ink, 2);
-            Drawing.PointF[] pulse = [new(3, 17), new(7, 17), new(10, 10), new(14, 22), new(18, 8), new(22, 14), new(28, 14)];
-            drawing.DrawLines(outline, pulse);
-            drawing.DrawLines(pen, pulse);
             using var badge = new Drawing.SolidBrush(ink);
             using var badgeText = new Drawing.SolidBrush(dark);
             drawing.FillRectangle(badge, count == 10 ? 13 : 18, 17, count == 10 ? 18 : 13, 14);

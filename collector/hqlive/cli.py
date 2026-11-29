@@ -2,13 +2,14 @@ import argparse
 import json
 import os
 import sqlite3
+import subprocess
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Thread
 from time import perf_counter
 
-from . import __version__, limits, merge, pull, snapshot, store
+from . import __version__, claude_usage, codex_quota, limits, merge, pull, rules_summary, snapshot, store
 from .config import Config
 from .logsetup import log_exception, setup
 from .prices import Prices
@@ -22,7 +23,39 @@ _SOURCES = (("claude", claude), ("codex", codex), ("opencode", opencode),
             ("jobs", jobs), ("orchestrator", orchestrator), ("limits", limits))
 
 
-def collect(config, state=None, logger=None):
+def _refine_claude_parents(runs, by_id, launch_times, launches):
+    by_session = {}
+    by_machine = {}
+    for owner_id, commands in launches.items():
+        owner = by_id[owner_id]
+        session_id = owner.parent_id if owner.kind == "subagent" else owner.id
+        for stamp, tool in commands:
+            launch = (local_time(stamp).timestamp(), owner.id)
+            by_session.setdefault((session_id, tool), []).append(launch)
+            by_machine.setdefault((owner.machine, tool), []).append(launch)
+
+    for run in runs:
+        if run.tool not in ("codex", "opencode"):
+            continue
+        started = local_time(run.started_at).timestamp()
+        if run.parent_id:
+            parent = by_id.get(run.parent_id)
+            if not parent or parent.tool != "claude" or parent.kind != "session":
+                continue
+            started = launch_times.get(run.id, started)
+            candidates = by_session.get((parent.id, run.tool), ())
+            earliest, latest = started - 120, started + 0.5
+        else:
+            candidates = by_machine.get((run.machine, run.tool), ())
+            earliest, latest = started - 30, started + 2
+        match = max((launch for launch in candidates if earliest <= launch[0] <= latest),
+                    key=lambda launch: launch[0], default=None)
+        if match:
+            run.parent_id = match[1]
+            run.kind = "subagent"
+
+
+def collect(config, state=None, logger=None, account_quota=None):
     started = perf_counter()
     now = local_time()
     config.data.mkdir(parents=True, exist_ok=True)
@@ -49,6 +82,8 @@ def collect(config, state=None, logger=None):
         source_ms[name] = round((perf_counter() - start) * 1000, 1)
 
     runs, usage, statuses, limit_data, parse_errors, skipped, damaged = [], [], {}, {}, {}, 0, 0
+    launch_times = {}
+    launches = {}
     for name, source in _SOURCES:
         source_started = perf_counter()
         error_count = len(ctx.errors)
@@ -62,6 +97,8 @@ def collect(config, state=None, logger=None):
         finally:
             record(name, source_started)
         runs.extend(result.runs)
+        launch_times.update(result.extra.get("launch_times", {}))
+        launches.update(result.extra.get("launches", {}))
         usage.extend(result.usage_daily)
         statuses[name] = result.status
         if len(ctx.errors) > error_count and result.status == "ok":
@@ -75,6 +112,7 @@ def collect(config, state=None, logger=None):
         skipped += result.extra.get("skipped_zst", 0)
         damaged += result.extra.get("damaged_zst", 0)
     by_id = {run.id: run for run in runs}
+    _refine_claude_parents(runs, by_id, launch_times, launches)
     linked = {}
     for run in runs:
         parent = by_id.get(run.parent_id)
@@ -98,6 +136,8 @@ def collect(config, state=None, logger=None):
         "run_counts": dict(sorted(Counter(run.tool for run in runs).items())),
         "source_ms": source_ms,
     }
+    if account_quota is not None:
+        limit_data["codex"] = account_quota
     result = snapshot.build(config.machine, now, runs, state.store_cache.totals, limit_data, heartbeat)
     if config.machine == "B":
         result["usage_daily_recent"] = state.store_cache.recent
@@ -128,6 +168,11 @@ def _run(config, once):
     logger = setup(config.data, config.machine)
     state = State(config)
     stop = Event()
+    account_quota = None
+
+    def publish_quota(sample):
+        nonlocal account_quota
+        account_quota = sample
 
     def pull_loop():
         while not stop.is_set():
@@ -139,15 +184,23 @@ def _run(config, once):
             if once or stop.wait(max(0, config.pull_interval_s - (perf_counter() - started))):
                 return
 
-    worker = None
+    workers = []
     if config.machine == "A":
-        worker = Thread(target=pull_loop, name="hqlive-pull", daemon=True)
+        workers.append(Thread(target=pull_loop, name="hqlive-pull", daemon=True))
+        if not once:
+            workers.append(Thread(target=codex_quota.poll, args=(config, stop, publish_quota, logger),
+                                  name="hqlive-codex-quota", daemon=True))
+            workers.append(Thread(target=claude_usage.poll, args=(config, stop, logger),
+                                  name="hqlive-claude-usage", daemon=True))
+            workers.append(Thread(target=rules_summary.poll, args=(config, stop, logger),
+                                  name="hqlive-rules-summary", daemon=True))
+    for worker in workers:
         worker.start()
     try:
         while True:
             started = perf_counter()
             try:
-                heartbeat, elapsed = collect(config, state, logger)
+                heartbeat, elapsed = collect(config, state, logger, account_quota)
                 if config.machine == "A":
                     merge.merge(config)
                 if once:
@@ -163,7 +216,7 @@ def _run(config, once):
         return 0
     finally:
         stop.set()
-        if worker:
+        for worker in workers:
             worker.join(timeout=15)
 
 
@@ -204,7 +257,7 @@ def doctor(config):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="hqlive")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("collect", "run", "pull", "doctor"):
+    for name in ("collect", "run", "pull", "doctor", "rules"):
         command = commands.add_parser(name)
         command.add_argument("--data", type=Path)
         if name in ("collect", "run"):
@@ -216,6 +269,9 @@ def main(argv=None):
         config = Config.load(args.data, getattr(args, "machine", None))
         if args.command == "doctor":
             return doctor(config)
+        if args.command == "rules":
+            print("rules summary written" if rules_summary.refresh(config, force=True) else "rules summary current")
+            return 0
         if args.command == "pull":
             if config.machine != "A":
                 parser.error("pull is available on machine A")
@@ -228,6 +284,6 @@ def main(argv=None):
             merge.merge(config)
         print(json.dumps(dict(heartbeat, elapsed_ms=elapsed), ensure_ascii=True))
         return 0
-    except (OSError, ValueError, TypeError, AttributeError, KeyError, sqlite3.Error) as exc:
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, sqlite3.Error, subprocess.SubprocessError) as exc:
         print(f"{args.command} failed ({type(exc).__name__})")
         return 1

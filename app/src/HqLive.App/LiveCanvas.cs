@@ -324,16 +324,21 @@ internal sealed class LiveCanvas : Grid
         world.Children.InsertAtBottom(edgeLayer);
         world.Children.InsertAtTop(nodeLayer);
         ElementCompositionPreview.SetElementChildVisual(host, world);
-        model.Refreshed += Refresh;
+        model.Refreshed += DataRefreshed;
         model.Ticked += Tick;
         VisualPreferences.Changed += ApplyPreferences;
         Refresh();
     }
 
+    private void DataRefreshed(LiveChanges changes)
+    {
+        if ((changes & (LiveChanges.Snapshot | LiveChanges.Prices)) != 0) Refresh();
+    }
+
     private void Unload()
     {
         if (world is null) return;
-        model.Refreshed -= Refresh;
+        model.Refreshed -= DataRefreshed;
         model.Ticked -= Tick;
         VisualPreferences.Changed -= ApplyPreferences;
         simulation.Stop();

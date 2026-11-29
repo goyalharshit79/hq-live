@@ -3,16 +3,17 @@ using HqLive.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Shapes;
-using Windows.Foundation;
 
 namespace HqLive.App;
 
 internal sealed partial class MainWindow
 {
+    private readonly List<Action> updateLimits = [];
+
     private UIElement BuildOverview()
     {
         liveRows.Clear();
+        updateLimits.Clear();
         liveLabel = Secondary("");
         staleBadge = Card(Secondary("Stale"), new Thickness(8, 2, 8, 2), GlassVariant.Thin, refracts: false, radius: 12);
         staleBadge.Visibility = Visibility.Collapsed;
@@ -49,12 +50,26 @@ internal sealed partial class MainWindow
         if (model.ReadError is { } error) hero.Children.Add(Secondary(error));
         var body = Stack(hero);
 
+        var claude = snapshot.Limits?.Claude;
+        var codex = snapshot.Limits?.Codex;
+        var quotas = new ResponsiveCards(width => width >= 550 ? 2 : 1, 16);
+        quotas.Children.Add(Card(Stack(
+            Text("Claude", "Subtitle"),
+            LimitRow("5 hours", claude?.FiveHour, claude?.AsOf, claude?.Source),
+            LimitRow("Weekly", claude?.SevenDay, claude?.AsOf, claude?.Source),
+            ActionButton("Open Claude usage", () => OpenLink("https://claude.ai/settings/usage"))), lift: true));
+        quotas.Children.Add(Card(Stack(
+            Text("Codex", "Subtitle"),
+            LimitRow(WindowName(codex?.Primary, "5 hours"), codex?.Primary, codex?.AsOf, codex?.Source ?? "session log"),
+            LimitRow(WindowName(codex?.Secondary, "Weekly"), codex?.Secondary, codex?.AsOf, codex?.Source ?? "session log")), lift: true));
+        body.Children.Add(quotas);
+
         var today = snapshot.Totals?.Today ?? model.HistoryTotals?.Today;
         var tokens = today?.ByTool.Values.Sum(value => value.Total);
         var cost = today?.ByTool.Values.Where(value => value.CostUsd.HasValue).Select(value => value.CostUsd!.Value).ToArray();
         var best = today?.ByProject.OrderByDescending(project => project.Total).FirstOrDefault();
         const double gap = 16;
-        var cards = new ResponsiveCards(width => Math.Clamp((int)((width + gap) / (200 + gap)), 1, 4), gap);
+        var cards = new ResponsiveCards(width => width >= 550 ? 2 : 1, gap);
         var projectName = SingleLine(Text(best?.Project, "Subtitle"));
         if (best is not null) ToolTipService.SetToolTip(projectName, best.Project);
         GlassPane[] summaries =
@@ -63,8 +78,6 @@ internal sealed partial class MainWindow
                 Secondary(string.Join(" · ", new[] { "claude", "codex", "opencode" }.Select(tool =>
                     $"{ToolName(tool)} {Formatters.Tokens(today?.ByTool.GetValueOrDefault(tool)?.Total ?? 0)}"))),
                 Secondary($"≈ {Formatters.Cost(cost is { Length: > 0 } ? cost.Sum() : null)} estimate")), lift: true),
-            LimitCard("5-hour limit", snapshot.Limits?.Claude?.FiveHour, snapshot.Limits?.Codex?.Primary, true),
-            LimitCard("Weekly limit", snapshot.Limits?.Claude?.SevenDay, snapshot.Limits?.Codex?.Secondary, false),
             Card(Stack(Text("Top project", "BodyStrong"), projectName,
                 Text(best is null ? "—" : Formatters.Tokens(best.Total), "Number"), Secondary("Tokens today")), lift: true)
         ];
@@ -77,13 +90,18 @@ internal sealed partial class MainWindow
         body.Children.Add(Stack(Text("Running now", "Subtitle"), RunButtons(snapshot.Running, "No running or waiting agents.")));
         var finished = snapshot.RecentFinished.Where(run =>
             (run.EndedAt ?? run.UpdatedAt)?.LocalDateTime.Date == model.Now.LocalDateTime.Date).ToArray();
-        var finishedRows = Stack(Divider(), RunButtons(finished, "No runs finished today.", group: false));
-        finishedRows.Spacing = 0;
+        var finishedRows = new List<RunRow>();
+        StackPanel BuildFinished()
+        {
+            var rows = Stack(Divider(), RunButtons(finished, "No runs finished today.", group: false, rows: finishedRows));
+            rows.Spacing = 0;
+            return rows;
+        }
         var expander = Name(new Expander
         {
             Header = Text($"Finished today \u00B7 {finished.Length}", "BodyStrong"), IsExpanded = recentExpanded,
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Content = finishedRows, Padding = new Thickness(0, 0, 0, 4)
+            Content = recentExpanded ? BuildFinished() : null, Padding = new Thickness(0, 0, 0, 4)
         }, "Finished today");
         // The header has its own background in the WinUI template.
         var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -92,8 +110,18 @@ internal sealed partial class MainWindow
             "ExpanderContentBackground", "ExpanderContentBorderBrush" })
             expander.Resources[key] = transparent;
         expander.Resources["ExpanderHeaderBorderThickness"] = new Thickness(0);
-        expander.Expanding += (_, _) => recentExpanded = true;
-        expander.Collapsed += (_, _) => recentExpanded = false;
+        expander.Expanding += (_, _) =>
+        {
+            recentExpanded = true;
+            expander.Content ??= BuildFinished();
+        };
+        expander.Collapsed += (_, _) =>
+        {
+            recentExpanded = false;
+            expander.Content = null;
+            foreach (var row in finishedRows) liveRows.Remove(row);
+            finishedRows.Clear();
+        };
         body.Children.Add(Card(expander, new Thickness(0)));
         return Scroll(body, "Overview");
     }
@@ -125,74 +153,58 @@ internal sealed partial class MainWindow
         return row;
     }
 
-    private GlassPane LimitCard(string heading, LimitWindow? claude, LimitWindow? codex, bool fiveHour)
+    private static string WindowName(LimitWindow? window, string fallback) => window?.WindowMinutes switch
     {
-        var ring = new Canvas { Width = 72, Height = 72 };
-        var track = new Ellipse { Width = 64, Height = 64, Stroke = Brush("TrackBrush"), StrokeThickness = 4 };
-        Canvas.SetLeft(track, 4);
-        Canvas.SetTop(track, 4);
-        ring.Children.Add(track);
-        var tint = new SolidColorBrush(((SolidColorBrush)Brush("PrimaryBrush")!).Color) { Opacity = .8 };
-        if (claude?.UsedPct is > 0 and < 100)
-        {
-            var start = PointAt(0, 32);
-            var figure = new PathFigure { StartPoint = start };
-            figure.Segments.Add(new ArcSegment
-            {
-                Point = PointAt(claude.UsedPct.Value, 32), Size = new Size(32, 32),
-                IsLargeArc = claude.UsedPct > 50, SweepDirection = SweepDirection.Clockwise
-            });
-            var path = new PathGeometry();
-            path.Figures.Add(figure);
-            ring.Children.Add(new Microsoft.UI.Xaml.Shapes.Path { Data = path, Stroke = tint, StrokeThickness = 4 });
-        }
-        if (claude?.UsedPct >= 100)
-        {
-            var full = new Ellipse { Width = 64, Height = 64, Stroke = tint, StrokeThickness = 4 };
-            Canvas.SetLeft(full, 4);
-            Canvas.SetTop(full, 4);
-            ring.Children.Add(full);
-        }
-        if (fiveHour)
-        {
-            var first = PointAt(60, 28);
-            var last = PointAt(60, 36);
-            ring.Children.Add(new Line { X1 = first.X, Y1 = first.Y, X2 = last.X, Y2 = last.Y, Stroke = tint, StrokeThickness = 2 });
-        }
-        var value = Text(Formatters.Percent(claude?.UsedPct), "BodyStrong");
-        value.HorizontalAlignment = HorizontalAlignment.Center;
-        value.VerticalAlignment = VerticalAlignment.Center;
-        var gauge = new Grid { Width = 72, Height = 72 };
-        gauge.Children.Add(ring);
-        gauge.Children.Add(value);
-        var reading = Stack(gauge);
-        reading.Spacing = 2;
-        if (fiveHour)
-        {
-            var caption = Secondary("Codex takes over at 60%");
-            caption.HorizontalAlignment = HorizontalAlignment.Center;
-            caption.TextAlignment = TextAlignment.Center;
-            reading.Children.Add(caption);
-        }
-        var limitInfo = Columns(Star, Star, 6);
-        limitInfo.Children.Add(reading);
-        var info = Stack(Secondary($"Claude as of {Formatters.Clock(model.Snapshot?.Limits?.Claude?.AsOf)}"),
-            Secondary($"Codex {Formatters.Percent(codex?.UsedPct)}"));
-        info.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(info, 1);
-        limitInfo.Children.Add(info);
-        var contents = Stack(Text(heading, "BodyStrong"), limitInfo);
-        contents.Spacing = 3;
-        return Card(contents, new Thickness(12), lift: true);
+        10080 => "Weekly",
+        int minutes when minutes % 60 == 0 => $"{minutes / 60} hours",
+        int minutes => $"{minutes} minutes",
+        _ => fallback
+    };
 
-        static Point PointAt(double percentage, double radius)
+    private UIElement LimitRow(string heading, LimitWindow? window, DateTimeOffset? asOf, string? source)
+    {
+        var stamp = window?.CapturedAt ?? asOf;
+        source = (window?.Source ?? source) switch
         {
-            double angle = percentage * 2 * Math.PI / 100;
-            return new(36 + radius * Math.Sin(angle), 36 - radius * Math.Cos(angle));
+            "desktop" => "Claude Desktop",
+            "statusline" => "Claude Code",
+            "account" => "Codex account",
+            _ => source
+        };
+        var header = Columns(Star, GridLength.Auto, 8);
+        header.Children.Add(Text(heading, "BodyStrong"));
+        var value = Text("", "BodyStrong");
+        Grid.SetColumn(value, 1);
+        header.Children.Add(value);
+        var row = Stack(header);
+        row.Spacing = 4;
+        var progress = Name(new ProgressBar { Maximum = 100 }, $"{heading} remaining");
+        row.Children.Add(progress);
+        var timing = window is null ? null : Secondary("");
+        if (timing is not null) row.Children.Add(timing);
+        Update();
+        updateLimits.Add(Update);
+        return row;
+
+        void Update()
+        {
+            var now = model.Now;
+            var remaining = window?.RemainingAt(now);
+            bool expired = window?.ResetsAt <= now;
+            bool stale = stamp is null || now - stamp.Value > TimeSpan.FromMinutes(source == "Codex account" ? 2 : 5);
+            value.Text = remaining is null
+                ? expired ? "Awaiting reset data" : "Unavailable"
+                : $"{Formatters.Percent(remaining)} left{(stale ? " · last reported" : "")}";
+            progress.Visibility = remaining.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            if (remaining is double percent) progress.Value = percent;
+            if (timing is null) return;
+            var reset = window?.ResetsAt?.ToLocalTime().ToString("dd MMM, HH:mm");
+            timing.Text = Join(reset is null ? null : $"{(expired ? "Reset was" : "Resets")} {reset}",
+                stamp is null ? null : $"{source ?? "Reported"} {Formatters.Ago(stamp, now)}");
         }
     }
 
-    private UIElement RunButtons(IReadOnlyList<Run> runs, string empty, bool group = true)
+    private UIElement RunButtons(IReadOnlyList<Run> runs, string empty, bool group = true, List<RunRow>? rows = null)
     {
         if (runs.Count == 0)
         {
@@ -216,6 +228,7 @@ internal sealed partial class MainWindow
             if (!seen.Add(run.Id)) return;
             var row = Row(run, depth);
             liveRows.Add(row);
+            rows?.Add(row);
             var button = Name(new GlassRowButton
             {
                 Content = row, ContentTemplate = RunTemplate, Padding = new Thickness(0), Style = RowButtonStyle,

@@ -73,8 +73,7 @@ def _windows(path, updates):
         if previous:
             windows[name] = dict(previous, captured_at=previous.get("captured_at", saved.get("captured_at")))
         if name in updates:
-            sample = dict(windows.get(name, {}), **updates[name])
-            windows[name] = dict(sample, captured_at=stamp)
+            windows[name] = dict(updates[name], captured_at=stamp)
     if updates:
         _write(path, dict(windows, source="statusline", captured_at=stamp))
     return windows

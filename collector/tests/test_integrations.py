@@ -155,7 +155,7 @@ def test_codex_archive_cache_and_companion_title(config, monkeypatch):
 
 def test_limits_choose_by_window_not_by_file(config):
     now = local_time()
-    old = iso_local((now - timedelta(hours=2)).timestamp())
+    old = iso_local((now - timedelta(minutes=4)).timestamp())
     recent = iso_local((now - timedelta(minutes=1)).timestamp())
     write_json(config.data / "limits.json", {
         "captured_at": recent,
@@ -163,13 +163,40 @@ def test_limits_choose_by_window_not_by_file(config):
         "seven_day": {"used_percentage": 12, "captured_at": old},
     })
     write_json(config.claude_desktop_data / "demo" / "plan-usage-history.json", {
-        "samples": [{"t": int((now - timedelta(hours=1)).timestamp() * 1000), "u": {"fh": 34, "sd": 13}}],
+        "samples": [{"t": int((now - timedelta(minutes=3)).timestamp() * 1000), "u": {"fh": 34, "sd": 13}}],
     })
     limits = collect_snapshot(config)["limits"]["claude"]
     assert limits["five_hour"]["used_pct"] == 41
     assert limits["five_hour"]["captured_at"] == recent
     assert limits["seven_day"]["used_pct"] == 13
     assert old < limits["seven_day"]["captured_at"] < recent
+
+
+def test_claude_quota_keeps_last_reported_window_until_replaced(config):
+    now = local_time()
+    old = iso_local((now - timedelta(hours=3)).timestamp())
+    recent = iso_local((now - timedelta(minutes=1)).timestamp())
+    statusline_path = config.data / "limits.json"
+    write_json(statusline_path, {
+        "five_hour": {"used_percentage": 86, "captured_at": old},
+        "seven_day": {"used_percentage": 25, "captured_at": old},
+    })
+    snapshot = collect_snapshot(config)
+    claude = snapshot["limits"]["claude"]
+    assert claude["five_hour"]["used_pct"] == 86
+    assert claude["seven_day"]["used_pct"] == 25
+    assert claude["seven_day"]["captured_at"] == old
+
+    write_json(statusline_path, {
+        "five_hour": {"used_percentage": 0, "captured_at": recent,
+                      "resets_at": (now + timedelta(hours=5)).isoformat()},
+        "seven_day": {"used_percentage": 25, "captured_at": old},
+    })
+    snapshot = collect_snapshot(config)
+    claude = snapshot["limits"]["claude"]
+    assert claude["five_hour"]["used_pct"] == 0
+    assert claude["seven_day"]["used_pct"] == 25
+    assert claude["seven_day"]["captured_at"] == old
 
 
 @pytest.mark.parametrize("schema", ["legacy-indexed", "legacy-session-index", "v2"])
@@ -339,6 +366,51 @@ def test_jobs_status_and_mtime_cache(config, monkeypatch):
             monkeypatch.setattr(jobs, "_meta", lambda _: pytest.fail("unchanged meta was opened"))
 
 
+def test_worker_job_parent(config):
+    config = replace(config, machine="B")
+    path = config.jobs_dir / "build" / "meta.json"
+    write_json(path, {"name": "build", "parent": "claude:A:launch",
+                      "start": local_time().isoformat(), "exitCode": 0})
+    state = State(config)
+    state.cached(path, lambda _: {"name": "build", "command": "", "exitCode": 0}, max_age=True)
+    state.save()
+
+    heartbeat, _ = collect(config)
+    assert heartbeat["errors"] == []
+    result = json.loads((config.data / "agents-B.json").read_bytes())
+    assert by_id(result)["job:B:build"]["parent_id"] == "claude:A:launch"
+
+
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_worker_orchestrator_job_dispatch_children(config, monkeypatch, exit_code):
+    path = config.jobs_dir / "orch-demo" / "meta.json"
+    write_json(path, {"exitCode": exit_code, "start": local_time().isoformat()})
+    (path.parent / "out.log").write_text(
+        "t123 dispatched to codex\nt123 dispatched to codex\n" + "x" * 8192 + "\nt124 dispatched\n",
+        encoding="utf-8")
+    for attempt in range(2):
+        runs = by_id(collect_snapshot(config))
+        run = runs["orchestrator:A:orch-demo"]
+        assert run["children"] == ["orchestrator:A:t123"]
+        assert run["report_excerpt"].endswith("t124 dispatched") == (exit_code != 0)
+        if not attempt:
+            monkeypatch.setattr(jobs, "_orch_log", lambda *args, **kwargs: pytest.fail("unchanged log was opened"))
+
+
+@pytest.mark.parametrize("agent", ["codex", "claude"])
+def test_orchestrator_worker_child_and_claude_session_parent(config, agent):
+    path = config.orchestrator_home / "runs" / "t123" / "meta.json"
+    write_json(path, {"agent": agent, "session_id": "worker-session", "claude_session": "launch",
+                      "created": local_time().isoformat()})
+    state = State(config)
+    state.cached(path, lambda _: {"agent": agent}, max_age=True)
+    state.save()
+
+    runs = by_id(collect_snapshot(config))
+    assert runs["orchestrator:A:t123"]["children"] == [f"{agent}:A:worker-session"]
+    assert runs["orchestrator:A:t123"]["parent_id"] == "claude:A:launch"
+
+
 def test_orchestrator_metadata_mapping(config):
     now = local_time()
     root = config.orchestrator_home / "runs"
@@ -347,7 +419,7 @@ def test_orchestrator_metadata_mapping(config):
         "created": (now - timedelta(minutes=5)).isoformat(), "updated": now.isoformat(),
     })
     write_json(root / "child" / "meta.json", {
-        "id": "child", "parent": "parent", "agent": "claude", "title": "Fixture",
+        "id": "child", "parent": "parent", "claude_session": "launch", "agent": "claude", "title": "Fixture",
         "cwd": r"E:\Demo\Core", "status": "done", "model": "demo", "effort": "medium",
         "started": (now - timedelta(minutes=2)).isoformat(), "updated": now.isoformat(),
         "finished": now.isoformat(), "duration_s": 120, "tokens": {"in": 5, "out": 8, "cached": 3}, "cost_usd": 0.02,

@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 from ..source import SourceResult, make_run
@@ -9,7 +10,7 @@ def _meta(path):
     data = read_json(path, {})
     if not data:
         return {}
-    fields = ("name", "workdir", "start", "end", "exitCode", "pid")
+    fields = ("name", "workdir", "start", "end", "exitCode", "pid", "parent")
     return dict({key: data.get(key) for key in fields}, command=excerpt(data.get("command"), 500))
 
 
@@ -22,6 +23,13 @@ def _tail(path):
     with path.open("rb") as stream:
         stream.seek(max(0, path.stat().st_size - 4096))
         return excerpt(stream.read(4096).decode("utf-8", errors="replace")[-1000:], 1000)
+
+
+def _orch_log(path, *, failed):
+    with path.open("rb") as stream:
+        matches = re.findall(rb"\b(t\d+) dispatched\b", stream.read(8192))
+    tasks = list(dict.fromkeys(match.decode("ascii") for match in matches))
+    return tasks, _tail(path) if failed else ""
 
 
 def collect(ctx):
@@ -48,7 +56,8 @@ def collect(ctx):
             if stat.st_mtime < cutoff:
                 seen.discard(key)
                 continue
-            data = ctx.state.cached(path, _meta, {}, max_age=True, mtime_only=True, stat=stat)
+            data = ctx.state.cached(path, _meta, {}, max_age=True, mtime_only=True, stat=stat,
+                                    cache_version=1)
             if not data:
                 continue
             name = data.get("name") or path.parent.name
@@ -65,16 +74,24 @@ def collect(ctx):
                 status, detail = "running", "starting"
             tool = "orchestrator" if name.startswith("orch-") else "job"
             task = data["command"]
+            report, tasks = "", []
+            log = path.parent / "out.log"
             if tool == "orchestrator":
                 brief = ctx.config.orchestrator_home / "briefs" / f"{name}.md"
                 task = ctx.state.cached(brief, _brief, "", max_age=True)
-            report = ""
-            if status == "failed":
-                report = ctx.state.cached(path.parent / "out.log", _tail, "", max_age=True)
+                failed = status == "failed"
+                tasks, report = ctx.state.cached(
+                    log, lambda path: _orch_log(path, failed=failed), ([], ""),
+                    max_age=True, cache_version="dispatch-and-tail" if failed else "dispatch")
+            elif status == "failed":
+                report = ctx.state.cached(log, _tail, "", max_age=True)
             agg = {"tool": tool, "cwd": data.get("workdir") or "", "started": started,
                    "updated": ended or iso_local(stat.st_mtime), "task": task, "report": report}
-            run = make_run(ctx, path, stat, agg, name, status, detail, title=name, ended=ended)
+            parent = data.get("parent")
+            run = make_run(ctx, path, stat, agg, name, status, detail, title=name, ended=ended,
+                           parent_id=parent if isinstance(parent, str) and parent else None)
             run.kind = "job"
+            run.children.extend(f"orchestrator:{ctx.config.machine}:{tid}" for tid in tasks)
             result.runs.append(run)
         except (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError) as exc:
             ctx.errors.append(f"jobs file: {type(exc).__name__}")

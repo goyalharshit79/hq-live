@@ -60,9 +60,15 @@ public sealed record Heartbeat
     public IReadOnlyList<string> Errors { get; init; } = [];
     public int? SkippedZst { get; init; }
 }
-public sealed record LimitWindow(double? UsedPct, DateTimeOffset? ResetsAt, int? WindowMinutes);
+public sealed record LimitWindow(double? UsedPct, DateTimeOffset? ResetsAt, int? WindowMinutes,
+    DateTimeOffset? CapturedAt = null, string? Source = null)
+{
+    public double? RemainingAt(DateTimeOffset now) =>
+        UsedPct is >= 0 and <= 100 && !(ResetsAt <= now) ? 100 - UsedPct.Value : null;
+}
 public sealed record ClaudeLimits(LimitWindow? FiveHour, LimitWindow? SevenDay, DateTimeOffset? AsOf, string? Source);
-public sealed record CodexLimits(LimitWindow? Primary, LimitWindow? Secondary, DateTimeOffset? AsOf, string? Machine);
+public sealed record CodexLimits(LimitWindow? Primary, LimitWindow? Secondary, DateTimeOffset? AsOf, string? Machine,
+    string? Source = null);
 public sealed record Limits(ClaudeLimits? Claude, CodexLimits? Codex);
 public sealed record UsageAmount(long Total, decimal? CostUsd);
 public sealed record ProjectUsage(string Project, long Total, decimal? CostUsd, IReadOnlyDictionary<string, long>? ByModel);

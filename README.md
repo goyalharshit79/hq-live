@@ -6,6 +6,8 @@ runs, token usage, estimated costs, and the latest Claude and Codex plan limits.
 The Projects and Today views also read the Work HQ project status, due items,
 Jira issues, meeting actions, and mail from the local hub files on A.
 
+Overview reads the live agent snapshot and builds the finished-run rows when you expand **Finished today**. In **Agents**, use **Older** and **Newer** to browse 50 runs at a time. Search and filters apply to the entire retained history.
+
 Open **HQ Live** from Start or the tray. Closing the window hides it to the
 tray. The optional compact pill keeps the running count and Claude five-hour
 usage visible while you work.
@@ -139,10 +141,16 @@ Open a Claude Code CLI session to let it render the status line, then launch
 - **Claude limits.** The app displays A's newest sample for each window. Claude
   limits refresh only when a Claude Code CLI session renders its status line
   with limit data or when Claude Desktop writes `plan-usage-history.json`.
-  The displayed timestamp gives the age of the sample.
-- **Codex limits.** Codex writes rate-limit samples in rollout `token_count`
-  events. A displays the newest available sample from either laptop. The value
-  stays at the last recorded sample until a newer event arrives.
+  The card keeps the latest sample per window and shows its source and age.
+  Older percentages are labeled “last reported.” The card links to Claude's
+  usage page.
+- **Codex limits.** A checks the signed-in Codex account every minute through
+  the local Codex app-server. Session logs supply the last reported quota until
+  the first account response. Both cards show remaining allowance and suppress
+  a window's percentage once its reported reset has passed.
+- **Agent Rules.** The sidebar page previews local Claude Code and Codex global
+  instructions, user configuration, and Codex command rules. Expand a file to
+  read its current contents.
 
 ## Data sources
 

@@ -5,7 +5,7 @@ from ..logsetup import log_exception
 from ..models import TOKEN_FIELDS, tokens
 from ..source import SourceResult, add_usage, append_run, make_run, track_model, track_time
 from ..state import binary_open, json_record
-from ..util import excerpt, iso_local, local_time
+from ..util import excerpt, iso_local, local_time, read_json
 
 try:
     from compression import zstd
@@ -26,12 +26,14 @@ def _title(value, limit):
 def _usage(agg, payload, stamp):
     limits = payload.get("rate_limits") or {}
     windows = {}
-    for name, minutes in (("primary", 300), ("secondary", 10080)):
-        sample = limits.get(name) or {}
-        if sample.get("window_minutes") == minutes and sample.get("used_percent") is not None:
-            reset = sample.get("resets_at")
-            windows[name] = dict(used_pct=sample["used_percent"], window_minutes=minutes,
-                                 resets_at=iso_local(reset) if reset is not None else None)
+    if limits.get("limit_id") in (None, "codex"):
+        for name, minutes in (("primary", 300), ("secondary", 10080)):
+            sample = limits.get(name) or {}
+            used = sample.get("used_percent")
+            if sample.get("window_minutes") == minutes and type(used) in (int, float) and 0 <= used <= 100:
+                reset = sample.get("resets_at")
+                windows[name] = dict(used_pct=used, window_minutes=minutes,
+                                     resets_at=iso_local(reset) if reset is not None else None)
     if windows and stamp and stamp >= agg.get("limits", {}).get("as_of", ""):
         agg["limits"] = dict(windows, as_of=stamp)
     fields = (payload.get("info") or {}).get("total_token_usage")
@@ -111,6 +113,41 @@ def _index(agg, raw):
         agg.setdefault("names", {})[row["id"]] = _title(row["thread_name"], 120)
 
 
+def _companion_job(path):
+    try:
+        data = read_json(path, {})
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    thread, session = data.get("threadId"), data.get("sessionId")
+    if not all(isinstance(value, str) and value for value in (thread, session)):
+        return None
+    try:
+        created = data.get("createdAt")
+        created = local_time(created).timestamp() if created is not None else None
+    except (ValueError, TypeError, OverflowError, OSError):
+        created = None
+    return thread, session, created
+
+
+def _companion_jobs(ctx):
+    root = ctx.config.claude_home / "plugins" / "data" / "codex-openai-codex" / "state"
+    launches = {}
+    for path in root.glob("*/jobs/task-*.json"):
+        try:
+            job = ctx.state.cached(path, _companion_job, mtime_only=True)
+        except OSError:
+            continue
+        if job:
+            thread, session, created = job
+            previous = launches.get(thread)
+            # A resume can produce another job for the same thread. Use its original launch.
+            if previous is None or (created is not None and (previous[1] is None or created < previous[1])):
+                launches[thread] = session, created
+    return launches
+
+
 def collect(ctx):
     home = ctx.config.codex_home
     root = home / "sessions"
@@ -131,6 +168,7 @@ def collect(ctx):
         pass
     except (OSError, ValueError, TypeError) as exc:
         ctx.errors.append(f"codex index: {type(exc).__name__}")
+    launches = _companion_jobs(ctx)
     latest = None
     for path, stat in ctx.files(root.glob("*/*/*/rollout-*.jsonl*"), include_old=True):
         compressed = path.name.endswith(".jsonl.zst")
@@ -164,8 +202,12 @@ def collect(ctx):
             elif detail == "error":
                 status = "failed"
             title = names.get(native) or _title(agg.get("task"), 80) or excerpt(native, 120)
+            session, created = launches.get(native, (None, None))
             run = make_run(ctx, path, stat, agg, native, status, detail, title=title,
+                           parent_id=f"claude:{ctx.config.machine}:{session}" if session else None,
                            ended=agg.get("turn_ended") if not agg.get("open_turns") else None)
+            if created is not None:
+                result.extra.setdefault("launch_times", {})[run.id] = created
             append_run(ctx, result, run, agg)
             sample = agg.get("limits")
             if sample and (latest is None or local_time(sample["as_of"]) > local_time(latest["as_of"])):
@@ -178,5 +220,5 @@ def collect(ctx):
                     ctx.state.codex_archive_errors[path] = (mark, type(exc).__name__)
                 log_exception(ctx.logger or getLogger(__name__), f"codex archive {path.name}", exc)
     if latest:
-        result.limits = dict(latest, machine=ctx.config.machine)
+        result.limits = dict(latest, machine=ctx.config.machine, source="session log")
     return result

@@ -56,7 +56,7 @@ class State:
             self.dirty = False
 
     def cached(self, path, reader, absent=None, *, owner=None, max_age=False, mtime_only=False,
-               stat=None):
+               stat=None, cache_version=None):
         key = str(path)
         try:
             current = signature(stat if stat is not None else path.stat())
@@ -66,13 +66,16 @@ class State:
                 self.dirty = True
             return absent
         previous = self.metadata.get(key)
-        if previous and previous.get("owner") == owner and previous.get("max_age", False) == max_age:
+        if (previous and previous.get("owner") == owner and previous.get("max_age", False) == max_age
+                and previous.get("cache_version") == cache_version):
             old = previous["signature"]
             if old == current or (mtime_only and old["mtime"] == current["mtime"]):
                 return previous["value"]
         value = reader(path)
         self.metadata[key] = {"signature": current, "value": value,
                               "owner": owner, "max_age": max_age}
+        if cache_version is not None:
+            self.metadata[key]["cache_version"] = cache_version
         self.dirty = True
         return value
 

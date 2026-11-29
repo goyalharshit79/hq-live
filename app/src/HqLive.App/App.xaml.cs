@@ -2,6 +2,7 @@
 using H.NotifyIcon;
 using HqLive.Core;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.AppNotifications;
@@ -14,6 +15,9 @@ namespace HqLive.App;
 
 public partial class App : Application
 {
+    private static readonly string IconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "hq-live.ico");
+    private readonly EventWaitHandle activation;
+    private RegisteredWaitHandle? activationWait;
     private LiveViewModel? model;
     private MainWindow? main;
     private PillWindow? pill;
@@ -24,8 +28,9 @@ public partial class App : Application
     private bool quitting;
     private int badge = -1;
 
-    public App()
+    public App(EventWaitHandle activation)
     {
+        this.activation = activation;
         UnhandledException += (_, args) => CrashLog.Write("App.UnhandledException", args.Exception, args.Message);
         InitializeComponent();
     }
@@ -42,17 +47,29 @@ public partial class App : Application
         await model.LoadSettingsAsync(dataOverride);
         CrashLog.Write("Creating main window");
         main = new MainWindow(model);
+        main.AppWindow.SetIcon(IconPath);
+        if (AppWindowTitleBar.IsCustomizationSupported())
+            main.AppWindow.TitleBar.IconShowOptions = IconShowOptions.ShowIconAndSystemMenu;
         main.Closed += (_, _) =>
         {
             main = null;
             Quit();
         };
         if (!arguments.Contains("--minimized")) main.Open();
+        else model.SetPage(null);
         CreateTray();
         if (tray?.IsCreated != true) main.Open();
+        var windowDispatcher = main.DispatcherQueue;
+        activationWait = ThreadPool.RegisterWaitForSingleObject(activation, (_, _) =>
+        {
+            windowDispatcher.TryEnqueue(() =>
+            {
+                if (!quitting) main?.Open();
+            });
+        }, null, Timeout.Infinite, executeOnlyOnce: false);
         CrashLog.Write("Window and tray initialized");
         model.Notification += ShowNotification;
-        model.Refreshed += () =>
+        model.Refreshed += _ =>
         {
             UpdateTray();
             TryCreateTray();
@@ -118,7 +135,7 @@ public partial class App : Application
         int next = Math.Min(10, model.RunningCount);
         if (badge != next)
         {
-            var icon = TrayGlyph.Render(next);
+            var icon = next == 0 ? new Drawing.Icon(IconPath) : TrayGlyph.Render(IconPath, next);
             tray.Icon = icon;
             trayIcon?.Dispose();
             trayIcon = icon;
@@ -169,6 +186,7 @@ public partial class App : Application
     {
         if (quitting) return;
         quitting = true;
+        activationWait?.Unregister(null);
         if (main is { } openWindow) await openWindow.SaveWindowPlacementAsync();
         model?.Dispose();
         pill?.Close();

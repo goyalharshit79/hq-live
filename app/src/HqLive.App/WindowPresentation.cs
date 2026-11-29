@@ -51,6 +51,10 @@ internal sealed partial class MainWindow
         placementTimer.Tick += async (_, _) => await SaveWindowPlacementAsync();
         AppWindow.Changed += (_, args) =>
         {
+            if (args.DidPresenterChange && AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+                EnterHidden();
+            else if (args.DidPresenterChange && hidden && AppWindow.IsVisible)
+                Open();
             if (!args.DidPositionChange && !args.DidSizeChange && !args.DidPresenterChange) return;
             UpdateMinimumSize();
             var previous = windowPlacement;
@@ -68,6 +72,7 @@ internal sealed partial class MainWindow
             {
                 var save = SaveWindowPlacementAsync();
                 AppWindow.Hide();
+                EnterHidden();
                 await save;
                 return;
             }

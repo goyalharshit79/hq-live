@@ -222,6 +222,95 @@ def test_claude_refreshes_legacy_activity_checkpoint(config):
     assert run["updated_at"] == iso_local(human["timestamp"])
 
 
+def launch_call(when, command, tool_id, name="Bash"):
+    return {
+        "type": "assistant", "timestamp": when.isoformat(),
+        "message": {"content": [{"type": "tool_use", "id": tool_id, "name": name,
+                                 "input": {"command": command}}]},
+    }
+
+
+def test_codex_companion_parent(config, monkeypatch):
+    now = local_time()
+    human, _, answer, _ = records("claude.jsonl")
+    parent, child, parent_id, child_id = claude_paths(config, human)
+    stamp([human], now - timedelta(minutes=2))
+    stamp([answer], now)
+    launched = now - timedelta(seconds=30)
+    jsonl(parent, [human, launch_call(launched + timedelta(seconds=10),
+                                    "node codex-companion task", "root"), answer])
+
+    child_line, = records("claude-subagent.jsonl")
+    other_child = child.with_name("agent-other.jsonl")
+    other_id = f"{parent_id}/{other_child.stem}"
+    for path, started, offset in ((child, -10, 0), (other_child, -5, 2138)):
+        stamp([child_line], launched + timedelta(seconds=started))
+        call = launch_call(launched + timedelta(milliseconds=offset),
+                           "node /plugin/codex-companion.mjs task", path.stem)
+        jsonl(path, [child_line, call, answer])
+        write_json(path.with_suffix(".meta.json"), {"agentType": "codex:codex-rescue"})
+    # A duplicate tool-use record must not claim a later launch.
+    duplicate = launch_call(launched + timedelta(milliseconds=3000),
+                            "node /plugin/codex-companion.mjs task", child.stem)
+    jsonl(child, [duplicate])
+
+    expected = {"first": (1499, child_id), "second": (3449, other_id),
+                "root": (11000, parent_id), "before": (-1000, parent_id)}
+    jobs = (config.claude_home / "plugins" / "data" / "codex-openai-codex" /
+            "state" / "scope" / "jobs")
+    for thread, (offset, _) in expected.items():
+        meta, *_ = records("codex.jsonl")
+        meta["payload"]["id"] = thread
+        stamp([meta], now)
+        rollout = config.codex_home / "sessions" / "2026" / "01" / "02" / f"rollout-{thread}.jsonl"
+        jsonl(rollout, [meta])
+        write_json(jobs / f"task-{thread}.json",
+                   {"sessionId": human["sessionId"], "threadId": thread,
+                    "createdAt": (launched + timedelta(milliseconds=offset)).isoformat()})
+    (jobs / "task-bad.json").write_text("{", encoding="utf-8")
+
+    for attempt in range(2):
+        runs = by_id(collect_snapshot(config))
+        for thread, (_, owner) in expected.items():
+            run_id = f"codex:A:{thread}"
+            run = runs[run_id]
+            assert (run["parent_id"], run["kind"]) == (owner, "subagent")
+            assert run["started_at"] == iso_local(now.isoformat())
+            assert run_id in runs[owner]["children"]
+            assert (run_id in runs[parent_id]["children"]) == (owner == parent_id)
+        assert runs[child_id]["entrypoint"] == "codex:codex-rescue"
+        if not attempt:
+            monkeypatch.setattr(codex, "_companion_job", lambda _: pytest.fail("unchanged job was opened"))
+
+
+@pytest.mark.parametrize("command,tool,delay,linked", [
+    ("codex exec 'check the build'", "codex", 3, True),
+    ("codex e 'check the build'", "codex", 40, False),
+    ("opencode run 'check the build'", "opencode", 3, True),
+])
+def test_direct_tool_launch(config, command, tool, delay, linked):
+    started = local_time() - timedelta(seconds=5)
+    human, *_ = records("claude.jsonl")
+    parent, _, parent_id, _ = claude_paths(config, human)
+    jsonl(parent, [launch_call(started - timedelta(seconds=delay), command, "direct", "PowerShell")])
+    if tool == "codex":
+        meta, *_ = records("codex.jsonl")
+        meta["payload"]["id"] = "direct"
+        stamp([meta], started)
+        jsonl(config.codex_home / "sessions" / "2026" / "01" / "02" / "rollout-direct.jsonl", [meta])
+    else:
+        with sqlite3.connect(config.opencode_db) as db:
+            db.execute("CREATE TABLE session(id TEXT PRIMARY KEY, time_created INTEGER, time_updated INTEGER)")
+            db.execute("CREATE TABLE message(id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT)")
+            moment = int(started.timestamp() * 1000)
+            db.execute("INSERT INTO session VALUES (?, ?, ?)", ("direct", moment, moment))
+    runs = by_id(collect_snapshot(config))
+    run_id = f"{tool}:A:direct"
+    assert (runs[run_id]["parent_id"], runs[run_id]["kind"]) == (
+        (parent_id, "subagent") if linked else (None, "session"))
+    assert (run_id in runs[parent_id]["children"]) == linked
+
+
 def test_codex_cumulative_turns_and_excerpts(config, monkeypatch):
     meta, context, started, human, count, complete, aborted, call = records("codex.jsonl")
     thread = meta["payload"]["id"]
@@ -342,7 +431,8 @@ def test_projects_prices_and_limits(config):
     })
     result = collect_snapshot(config)["limits"]["claude"]
     assert result["source"] == "desktop"
-    assert result["five_hour"] == {"used_pct": 25, "resets_at": None, "captured_at": result["as_of"]}
+    assert result["five_hour"] == {"used_pct": 25, "resets_at": None, "captured_at": result["as_of"],
+                                   "source": "desktop"}
     assert result["seven_day"]["used_pct"] == 15
 
 
