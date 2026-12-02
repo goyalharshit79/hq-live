@@ -164,7 +164,7 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     {
         foreach (var watcher in watchers) watcher.Dispose();
         watchers.Clear();
-        Watch(Settings.DataFolder, ["agents.json", "agents-A.json", "limits.json", "prices.json", "usage.sqlite", "usage.sqlite-wal"]);
+        Watch(Settings.DataFolder, ["agents.json", "agents-A.json", "agents-B.json", "limits.json", "prices.json", "usage.sqlite", "usage.sqlite-wal"]);
         Watch(Settings.HubFolder, ["dashboard-data.json", "office.json"]);
         refreshTimer.Stop();
         refreshTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(Settings.RefreshIntervalSeconds, 1, 3600));
@@ -287,7 +287,7 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
         string folder = settings.DataFolder;
         DateOnly today = DateOnly.FromDateTime(DateTime.Today);
         var merged = Version(folder, "agents.json");
-        var snapshotStamp = new InputVersion(merged, merged.Length < 0 ? Version(folder, "agents-A.json") : null);
+        var snapshotStamp = new InputVersion(merged, merged.Length < 0 ? (Version(folder, "agents-A.json") is { Length: >= 0 } fromA ? fromA : Version(folder, "agents-B.json")) : null);
         var snapshot = await ReadAsync(previous.Snapshot, snapshotStamp,
             () => reader.ReadAsync(folder, cancellation), "Snapshot");
 

@@ -29,7 +29,8 @@ public sealed class SnapshotReader
     public async Task<Snapshot?> ReadAsync(string folder, CancellationToken cancellation = default)
     {
         return await LocalJson.ReadAsync<Snapshot>(Path.Combine(folder, "agents.json"), cancellation)
-            ?? await LocalJson.ReadAsync<Snapshot>(Path.Combine(folder, "agents-A.json"), cancellation);
+            ?? await LocalJson.ReadAsync<Snapshot>(Path.Combine(folder, "agents-A.json"), cancellation)
+            ?? await LocalJson.ReadAsync<Snapshot>(Path.Combine(folder, "agents-B.json"), cancellation);
     }
 }
 
