@@ -26,6 +26,7 @@ None. Claude quota now comes from the account usage endpoint (claude-usage.json,
 Replaces the Work HQ artifact dashboard. .NET 10. Compact pill yes. Collector 15 s, pull 30 s, 14-day history. Liquid-glass design with Win2D; refraction as a masked lens-edge band (DisplacementMap unsupported by the compositor).
 
 ## Last session
+2026-12-07 (`oc/recall-tab`): added read-only Recall sidebar page, core summary/CSV readers, debounced file watching, config keys, and xUnit tests (unbuilt on B; verify `dotnet build` & `dotnet test` on A).
 2026-11-30: installed HQ Live on B (worker) at %LOCALAPPDATA%\Programs\HQLive, settings DataFolder D:\HQ\live; app falls back to agents-B.json when no merged snapshot (B shows B only, A offline). Uncommitted (FileReaders.cs, LiveViewModel.cs). Build in dist\HQLive-B.
 2026-11-29: installed icon + on-demand history + single-instance guard (7 stale copies -> 1). Profiled: managed heap ~14 MB, rest is glass blur on the AMD iGPU. Shared GlassPane effect factories and page teardown while hidden: open 315 MB with spikes to 510 -> flat ~248 MB. Hiding to tray does not lower it further (native memory retained). All uncommitted; 97 xUnit, 73 pytest pass. Not checked: toasts/pill while hidden, minimize/restore from taskbar.
 2026-11-27: icon and on-demand patches built in writable copies (writes to app/dist were denied then).

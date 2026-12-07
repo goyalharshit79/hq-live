@@ -151,6 +151,13 @@ Open a Claude Code CLI session to let it render the status line, then launch
 - **Agent Rules.** The sidebar page previews local Claude Code and Codex global
   instructions, user configuration, and Codex command rules. Expand a file to
   read its current contents.
+- **Recall.** The sidebar page reads the hourly Recall delivery ledger
+  (`recall-ledger-summary.json` and `recall-ledger.csv`) to show the overall
+  status badge and report age (flagged **STALE** after 3 hours), red/amber
+  InfoBar alerts, per-machine delivery/indexing counts and last capture/push/ingest
+  times for A and B, and a virtualised, filterable list of pending or stuck files
+  sorted by `stuck_since`, with an **Open full report** link to
+  `recall-ledger.html`. Refreshes automatically on debounced file changes.
 
 ## Data sources
 
@@ -167,6 +174,7 @@ its machine. Python 3.14+ can also read Codex `.jsonl.zst` rollouts.
 | Claude CLI limits | `E:\HQ\live\limits.json` | `D:\HQ\live\limits.json` if configured |
 | Claude Desktop limits | `%LOCALAPPDATA%\Claude-Data\*\plan-usage-history.json` | Same path under B's profile if present |
 | Work HQ | `E:\HQ\projects.json` for project matching, `E:\HQ\dashboard-data.json` and `E:\HQ\office.json` for the app | `hub_projects_json` if a registry is available |
+| Recall ledger | `E:\HQ\recall-ledger-summary.json`, `E:\HQ\recall-ledger.csv`, and `E:\HQ\recall-ledger.html` (read-only) | Configurable via `config.json` or app settings |
 
 ## Data files
 
@@ -218,6 +226,7 @@ folder to override collector defaults. Restart the collector after editing it.
 | `running_window_s`, `waiting_max_idle_s`, `history_days` | `90` seconds, `7200` seconds, and `14` days. |
 | `b_host`, `b_remote_snapshot` | `worker` and `D:/HQ/live/agents-B.json`. |
 | `hub_projects_json` | Project registry path, `E:\HQ\projects.json` by default. |
+| `recall_ledger_summary_json`, `recall_ledger_csv`, `recall_ledger_html` | Recall ledger report paths (`E:\HQ\recall-ledger-summary.json`, `E:\HQ\recall-ledger.csv`, `E:\HQ\recall-ledger.html` by default). |
 | `claude_home`, `codex_home`, `opencode_db` | Paths to local Claude and Codex homes and the OpenCode database. |
 | `jobs_dir`, `orchestrator_home`, `claude_desktop_data` | Paths to worker jobs, the orchestrator home, and Claude Desktop's local data. |
 
