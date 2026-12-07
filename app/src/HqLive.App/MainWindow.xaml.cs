@@ -59,6 +59,7 @@ internal sealed partial class MainWindow : Window
             ApplyCaptionColors();
             UpdateNavigation();
             foreach (var row in liveRows.Concat(historyRows)) row.StatusBrush = StatusBrush(row.Run.Status);
+            foreach (var row in recallRows) row.StatusBrush = RecallRowStatusBrush(row.Row);
             RefreshPage();
         };
         Root.Loaded += (_, _) => VisualPreferences.Changed += StopDisabledMotion;
@@ -135,6 +136,7 @@ internal sealed partial class MainWindow : Window
     {
         liveRows.Clear();
         updateLimits.Clear();
+        ReleaseRecall();
         liveLabel = collectorMessage = null;
         staleBadge = null;
         CloseDetail();
@@ -152,7 +154,8 @@ internal sealed partial class MainWindow : Window
             "Agents" => BuildAgents(),
             "Projects" when model.Hub is not null && model.HistoryTotals is not null => BuildProjects(),
             "Today" when model.Hub is not null => BuildToday(),
-            "Projects" or "Today" => Name(new ProgressRing
+            "Recall" when model.Recall is not null => BuildRecall(),
+            "Projects" or "Today" or "Recall" => Name(new ProgressRing
             {
                 IsActive = true, HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
@@ -175,6 +178,7 @@ internal sealed partial class MainWindow : Window
             "Projects" => (changes & (LiveChanges.Hub | LiveChanges.Usage)) != 0 ||
                 (model.HistoryTotals is null && changes.HasFlag(LiveChanges.Snapshot)),
             "Today" => changes.HasFlag(LiveChanges.Hub),
+            "Recall" => changes.HasFlag(LiveChanges.Recall),
             "Agents" => changes.HasFlag(LiveChanges.History),
             _ => false
         };
@@ -197,6 +201,7 @@ internal sealed partial class MainWindow : Window
             case "Overview": Rebuild(BuildOverview); break;
             case "Projects": Rebuild(BuildProjects); break;
             case "Today": Rebuild(BuildToday); break;
+            case "Recall": Rebuild(BuildRecall); break;
             case "Agents":
                 if (searchDebounce?.IsRunning != true) _ = QueryHistoryAsync(historyOffset);
                 break;
@@ -248,6 +253,7 @@ internal sealed partial class MainWindow : Window
         UpdateCollector();
         foreach (var update in updateLimits) update();
         foreach (var row in liveRows.Concat(historyRows)) row.Tick(model.Now);
+        TickRecall();
         if (detailElapsed is not null && DetailIsOpen && detailRun is not null)
             detailElapsed.Text = DurationFor(detailRun);
     }
@@ -380,6 +386,16 @@ internal sealed partial class MainWindow : Window
     {
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
             Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+    }
+
+    private static void OpenLocalFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { }
     }
 
     private RunRow Row(Run run, int depth = 0)
