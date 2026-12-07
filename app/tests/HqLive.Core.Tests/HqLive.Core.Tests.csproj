@@ -13,6 +13,7 @@
     <ProjectReference Include="..\..\src\HqLive.Core\HqLive.Core.csproj" />
     <None Include="..\..\..\docs\sample-agents*.json" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\*.csv" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

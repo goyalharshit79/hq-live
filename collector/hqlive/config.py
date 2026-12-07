@@ -17,6 +17,9 @@ class Config:
     b_host: str = "worker"
     b_remote_snapshot: str = "D:/HQ/live/agents-B.json"
     hub_projects_json: Path = Path(r"E:\HQ\projects.json")
+    recall_ledger_summary_json: Path = Path(r"E:\HQ\recall-ledger-summary.json")
+    recall_ledger_csv: Path = Path(r"E:\HQ\recall-ledger.csv")
+    recall_ledger_html: Path = Path(r"E:\HQ\recall-ledger.html")
     claude_home: Path = Path(r"%USERPROFILE%\.claude")
     codex_home: Path = Path(r"%USERPROFILE%\.codex")
     opencode_db: Path = Path(r"%USERPROFILE%\.local\share\opencode\opencode.db")

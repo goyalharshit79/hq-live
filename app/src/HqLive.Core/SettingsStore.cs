@@ -16,6 +16,9 @@ public sealed record AppSettings
     public int RefreshIntervalSeconds { get; init; } = 15;
     public string DataFolder { get; init; } = @"E:\HQ\live";
     public string HubFolder { get; init; } = @"E:\HQ";
+    public string? RecallLedgerSummaryJson { get; init; }
+    public string? RecallLedgerCsv { get; init; }
+    public string? RecallLedgerHtml { get; init; }
     public AppTheme Theme { get; init; }
     public bool ReduceTransparency { get; init; }
     public bool Refraction { get; init; } = true;
