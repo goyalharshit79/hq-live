@@ -126,6 +126,8 @@ public static class RecallCsvParser
         int stuckStepCol = Column(header, "stuck_step", "stuck_at");
         int stuckSinceCol = Column(header, "stuck_since");
         int overdueCol = Column(header, "overdue", "is_overdue");
+        // The Recall ledger writes the overdue steps as a list (e.g. "delivered;indexed"); any entry means overdue.
+        int overdueStepsCol = Column(header, "overdue_steps");
 
         var rows = new List<RecallLedgerRow>();
         while (records.MoveNext())
@@ -138,7 +140,8 @@ public static class RecallCsvParser
             string overdueRaw = Cell(cells, overdueCol);
             bool overdue = overdueRaw.Equals("true", StringComparison.OrdinalIgnoreCase)
                 || overdueRaw == "1"
-                || overdueRaw.Equals("yes", StringComparison.OrdinalIgnoreCase);
+                || overdueRaw.Equals("yes", StringComparison.OrdinalIgnoreCase)
+                || Cell(cells, overdueStepsCol).Trim().Length > 0;
 
             rows.Add(new RecallLedgerRow
             {

@@ -185,6 +185,28 @@ public sealed class RecallTests
         Assert.True(row.IsPending);
     }
 
+    [Fact]
+    public void CsvReadsTheRealLedgerHeaderAndOverdueSteps()
+    {
+        // Header exactly as the Recall ledger writes E:\HQ\recall-ledger.csv (2026-12-07).
+        const string csv = """
+            machine,source,root,path,stream,on_disk,size,mtime,captured,sequence,digest,observed_at,changed_since,delivered,acked_at,unacked_since,pending_manifests,indexed,index_sequence,diagnostics,loss_diagnostics,flags,stuck_step,stuck_since,overdue_steps,count
+            A,claude,claude_projects,proj/s1.jsonl,stream:1,present,10,2026-12-07T01:00:00Z,current,4,d1,2026-12-07T01:00:00Z,,acked,2026-12-07T01:01:00Z,,0,indexed,4,0,0,,,,,1
+            A,codex,codex_sessions,2026/12/07/r.jsonl,stream:2,present,20,2026-12-07T01:00:00Z,current,2,d2,2026-12-07T01:00:00Z,,pending,,2026-12-07T00:00:00Z,1,behind,1,0,0,,delivered,2026-12-07T00:00:00Z,delivered,1
+            """;
+        var rows = RecallCsvParser.Parse(csv);
+        Assert.Equal(2, rows.Count);
+        var done = rows.Single(r => r.Source == "claude");
+        Assert.Equal("proj/s1.jsonl", done.RelativePath);
+        Assert.Equal("indexed", done.Indexed);
+        Assert.False(done.Overdue);
+        var stuck = rows.Single(r => r.Source == "codex");
+        Assert.Equal("behind", stuck.Indexed);
+        Assert.Equal("delivered", stuck.StuckStep);
+        Assert.True(stuck.Overdue);
+        Assert.True(stuck.IsPending);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   \r\n  ")]
