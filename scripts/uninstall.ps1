@@ -45,20 +45,20 @@ function Write-JsonAtomic {
     }
 }
 
-function Test-SafeOwnedDirectory {
+function Test-ExactOwnedDirectory {
     param(
         [string]$Candidate,
-        [string]$ExpectedParent
+        [string]$ExpectedExact
     )
-    if ([string]::IsNullOrWhiteSpace($Candidate)) { return $false }
+    if ([string]::IsNullOrWhiteSpace($Candidate) -or [string]::IsNullOrWhiteSpace($ExpectedExact)) { return $false }
     if (-not (Test-Path -LiteralPath $Candidate)) { return $false }
     $item = Get-Item -LiteralPath $Candidate -Force
     if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
-    $full = $item.FullName.TrimEnd('\', '/')
-    $parent = [IO.Path]::GetFullPath($ExpectedParent).TrimEnd('\', '/') + '\'
-    $root = [IO.Path]::GetPathRoot($full).TrimEnd('\', '/')
-    if ($full -eq $root) { return $false }
-    return $full.StartsWith($parent, [StringComparison]::OrdinalIgnoreCase)
+    $fullCandidate = [IO.Path]::GetFullPath($item.FullName).TrimEnd('\', '/')
+    $fullExpected = [IO.Path]::GetFullPath($ExpectedExact).TrimEnd('\', '/')
+    $root = [IO.Path]::GetPathRoot($fullCandidate).TrimEnd('\', '/')
+    if ($fullCandidate -eq $root) { return $false }
+    return $fullCandidate.Equals($fullExpected, [StringComparison]::OrdinalIgnoreCase)
 }
 
 $manifest = Read-JsonFile -Path $manifestPath
@@ -131,28 +131,42 @@ if ((Test-Path -LiteralPath $runKey) -and ((Get-Item -LiteralPath $runKey).GetVa
     Remove-ItemProperty -LiteralPath $runKey -Name $runValueName -ErrorAction SilentlyContinue
 }
 
-# 5. Remove ONLY the validated public install root under %LOCALAPPDATA%\Programs.
-if (Test-SafeOwnedDirectory -Candidate $installRoot -ExpectedParent $programsRoot) {
+# 5. Remove ONLY the exact fixed public install root (%LOCALAPPDATA%\Programs\HQLivePublic).
+if (Test-ExactOwnedDirectory -Candidate $installRoot -ExpectedExact $defaultInstallRoot) {
     Remove-Item -LiteralPath $installRoot -Recurse -Force
+}
+elseif (Test-Path -LiteralPath $installRoot) {
+    Write-Warning "Skipping removal of unexpected install_root '$installRoot' (expected '$defaultInstallRoot')."
 }
 
 # 6. Preserve history, config, prices, and app settings unless -PurgeData is explicitly requested
-#    and the data directory is strictly public-owned.
+#    and the data directory is the exact default public-owned data path.
 if ($PurgeData) {
     $dataDir = if ($manifest -and -not [string]::IsNullOrWhiteSpace($manifest.data_dir)) {
         [string]$manifest.data_dir
     } else {
         $defaultDataDir
     }
-    $isDefaultOwned = Test-SafeOwnedDirectory -Candidate $dataDir -ExpectedParent $appDataRoot
-    if ($isDefaultOwned) {
+    if (Test-ExactOwnedDirectory -Candidate $dataDir -ExpectedExact $defaultDataDir) {
         Remove-Item -LiteralPath $dataDir -Recurse -Force
     }
     elseif (Test-Path -LiteralPath $dataDir) {
         Write-Warning "Skipping recursive deletion of custom DataDir '$dataDir' for safety. Delete it manually if no longer needed."
     }
-    if (Test-SafeOwnedDirectory -Candidate $appDataRoot -ExpectedParent $localAppData) {
-        Remove-Item -LiteralPath $appDataRoot -Recurse -Force
+
+    foreach ($ownedFile in @('install.json', 'settings.json')) {
+        $ownedFilePath = Join-Path $appDataRoot $ownedFile
+        if (Test-Path -LiteralPath $ownedFilePath -PathType Leaf) {
+            Remove-Item -LiteralPath $ownedFilePath -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $ownedLogsDir = Join-Path $appDataRoot 'logs'
+    if (Test-ExactOwnedDirectory -Candidate $ownedLogsDir -ExpectedExact $ownedLogsDir) {
+        Remove-Item -LiteralPath $ownedLogsDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ((Test-ExactOwnedDirectory -Candidate $appDataRoot -ExpectedExact $appDataRoot) -and
+        (@(Get-ChildItem -LiteralPath $appDataRoot -Force -ErrorAction SilentlyContinue).Count -eq 0)) {
+        Remove-Item -LiteralPath $appDataRoot -Force -ErrorAction SilentlyContinue
     }
 }
 elseif (Test-Path -LiteralPath $manifestPath -PathType Leaf) {

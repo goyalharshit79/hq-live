@@ -46,13 +46,42 @@ $snapshot = Join-Path $dataDir 'agents.json'
 if (Test-Path -LiteralPath $snapshot -PathType Leaf) {
     $age = ((Get-Date) - (Get-Item -LiteralPath $snapshot).LastWriteTime).TotalSeconds
     Report 'agents.json fresh (< 60 s)' ($age -lt 60) ('{0:N0} s old' -f $age)
-    try {
-        $json = Get-Content -LiteralPath $snapshot -Raw -Encoding UTF8 | ConvertFrom-Json
-        $pass = $json.heartbeats.local.last_pass
-        Report 'local heartbeat after boot' ($null -ne $pass -and ([datetime]$pass) -gt $boot) "last_pass=$pass"
+    $pass = $null
+    $parseErr = $null
+    if (Test-Path -LiteralPath $venvPython -PathType Leaf) {
+        $readerCode = @'
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    snap = json.load(fh)
+hb = snap.get("heartbeats") if isinstance(snap, dict) else None
+loc = hb.get("local") if isinstance(hb, dict) else None
+val = loc.get("last_pass") if isinstance(loc, dict) else None
+if isinstance(val, str) and val:
+    print(val)
+'@
+        $lines = @($readerCode | & $venvPython - $snapshot 2>$null)
+        if ($LASTEXITCODE -eq 0) {
+            $pass = [string]($lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 1)
+            if ([string]::IsNullOrWhiteSpace($pass)) { $pass = $null }
+        }
+        else {
+            $parseErr = "python json reader exited $LASTEXITCODE"
+        }
     }
-    catch {
-        Report 'agents.json valid JSON' $false $_.Exception.Message
+    else {
+        try {
+            $json = Get-Content -LiteralPath $snapshot -Raw -Encoding UTF8 | ConvertFrom-Json
+            $pass = $json.heartbeats.local.last_pass
+        }
+        catch {
+            $parseErr = $_.Exception.Message
+        }
+    }
+    if ($parseErr) {
+        Report 'agents.json valid JSON' $false $parseErr
+    }
+    else {
+        Report 'local heartbeat after boot' ($null -ne $pass -and ([datetime]$pass) -gt $boot) "last_pass=$pass"
     }
 }
 else {

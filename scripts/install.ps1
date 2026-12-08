@@ -117,13 +117,22 @@ function Test-PythonCandidate {
         [string]$Command,
         [string[]]$PrefixArgs = @()
     )
-    $probeCode = 'import json, os, sys, venv; exe = sys.executable; pyw = os.path.join(os.path.dirname(exe), "pythonw.exe"); print(json.dumps({"exe": exe, "ver": list(sys.version_info[:3]), "has_pyw": os.path.isfile(pyw)}))'
+    $probeCode = @'
+import json, os, sys, venv
+exe = sys.executable
+pyw = os.path.join(os.path.dirname(exe), "pythonw.exe")
+print(json.dumps({"exe": exe, "ver": list(sys.version_info[:3]), "has_pyw": os.path.isfile(pyw)}))
+'@
     try {
-        $output = & $Command @PrefixArgs -c $probeCode 2>$null
-        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($output)) {
+        $outputLines = @($probeCode | & $Command @PrefixArgs - 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $outputLines.Count -eq 0) {
             return $null
         }
-        $info = ($output | Select-Object -Last 1) | ConvertFrom-Json
+        $lastLine = [string]($outputLines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 1)
+        if ([string]::IsNullOrWhiteSpace($lastLine)) {
+            return $null
+        }
+        $info = $lastLine | ConvertFrom-Json
         if ($info.ver[0] -lt 3 -or ($info.ver[0] -eq 3 -and $info.ver[1] -lt 12)) {
             return $null
         }
@@ -138,6 +147,40 @@ function Test-PythonCandidate {
     catch {
         return $null
     }
+}
+
+function Read-SnapshotLastPass {
+    param(
+        [string]$SnapshotPath,
+        [string]$PythonExe
+    )
+    if (-not (Test-Path -LiteralPath $SnapshotPath -PathType Leaf)) {
+        return $null
+    }
+    $readerCode = @'
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as fh:
+        snap = json.load(fh)
+    hb = snap.get("heartbeats") if isinstance(snap, dict) else None
+    loc = hb.get("local") if isinstance(hb, dict) else None
+    val = loc.get("last_pass") if isinstance(loc, dict) else None
+    if isinstance(val, str) and val:
+        print(val)
+except Exception:
+    pass
+'@
+    try {
+        $lines = @($readerCode | & $PythonExe - $SnapshotPath 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $lines.Count -gt 0) {
+            $last = [string]($lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 1)
+            if (-not [string]::IsNullOrWhiteSpace($last)) {
+                return $last.Trim()
+            }
+        }
+    }
+    catch {}
+    return $null
 }
 
 function Resolve-PythonInterpreter {
@@ -238,13 +281,12 @@ function Test-PublishOutput {
     }
 }
 
-function Stage-AppFromRelease {
+function Fetch-ReleaseAssets {
     param(
         [string]$Version,
         [string]$RepoSlug,
         [string]$LocalReleaseDir,
-        [string]$TempRoot,
-        [string]$OutAppDir
+        [string]$TempRoot
     )
     $zipName = 'HQLivePublic-win-x64.zip'
     $shaName = "$zipName.sha256"
@@ -255,27 +297,51 @@ function Stage-AppFromRelease {
         $srcZip = Join-Path $LocalReleaseDir $zipName
         $srcSha = Join-Path $LocalReleaseDir $shaName
         if (-not (Test-Path -LiteralPath $srcZip -PathType Leaf)) {
-            throw "Release ZIP not found at $srcZip"
+            return [pscustomobject]@{ Available = $false; Reason = "Release ZIP not found at $srcZip"; ZipPath = $null; ShaPath = $null }
         }
         if (-not (Test-Path -LiteralPath $srcSha -PathType Leaf)) {
-            throw "Release SHA-256 file not found at $srcSha"
+            throw "Release ZIP found at $srcZip, but required SHA-256 file is missing at $srcSha."
         }
-        Copy-Item -LiteralPath $srcZip -Destination $zipPath -Force
-        Copy-Item -LiteralPath $srcSha -Destination $shaPath -Force
-    }
-    else {
-        if ([string]::IsNullOrWhiteSpace($RepoSlug)) {
-            throw 'No GitHub release repository configured. Pass -ReleaseRepo <owner/repo>, set HQLIVE_RELEASE_REPO, or use -AppMode Source.'
-        }
-        $baseUrl = "https://github.com/$RepoSlug/releases/download/v$Version"
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri "$baseUrl/$zipName" -OutFile $zipPath -UseBasicParsing
-        Invoke-WebRequest -Uri "$baseUrl/$shaName" -OutFile $shaPath -UseBasicParsing
+        Copy-Item -LiteralPath $srcZip -Destination $zipPath -Force | Out-Null
+        Copy-Item -LiteralPath $srcSha -Destination $shaPath -Force | Out-Null
+        return [pscustomobject]@{ Available = $true; Reason = $null; ZipPath = $zipPath; ShaPath = $shaPath }
     }
 
-    Verify-ZipChecksum -ZipPath $zipPath -ShaPath $shaPath
+    if ([string]::IsNullOrWhiteSpace($RepoSlug)) {
+        return [pscustomobject]@{
+            Available = $false
+            Reason = 'No GitHub release repository configured. Pass -ReleaseRepo <owner/repo>, set HQLIVE_RELEASE_REPO, or use -AppMode Source.'
+            ZipPath = $null
+            ShaPath = $null
+        }
+    }
+
+    $baseUrl = "https://github.com/$RepoSlug/releases/download/v$Version"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    try {
+        Invoke-WebRequest -Uri "$baseUrl/$zipName" -OutFile $zipPath -UseBasicParsing | Out-Null
+    }
+    catch {
+        return [pscustomobject]@{ Available = $false; Reason = $_.Exception.Message; ZipPath = $null; ShaPath = $null }
+    }
+    try {
+        Invoke-WebRequest -Uri "$baseUrl/$shaName" -OutFile $shaPath -UseBasicParsing | Out-Null
+    }
+    catch {
+        throw "Downloaded release ZIP for v$Version, but required SHA-256 digest '$shaName' could not be downloaded: $($_.Exception.Message)"
+    }
+    return [pscustomobject]@{ Available = $true; Reason = $null; ZipPath = $zipPath; ShaPath = $shaPath }
+}
+
+function Install-StagedReleaseAssets {
+    param(
+        [string]$ZipPath,
+        [string]$ShaPath,
+        [string]$OutAppDir
+    )
+    Verify-ZipChecksum -ZipPath $ZipPath -ShaPath $ShaPath
     New-Item -ItemType Directory -Path $OutAppDir -Force | Out-Null
-    Expand-Archive -LiteralPath $zipPath -DestinationPath $OutAppDir -Force
+    Expand-Archive -LiteralPath $ZipPath -DestinationPath $OutAppDir -Force
     Test-PublishOutput -AppDir $OutAppDir
 }
 
@@ -396,7 +462,7 @@ function Configure-OptionalStatusLine {
             }
         }
         Write-JsonAtomic -Path $claudeSettings -Value $doc
-        Write-Output "Configured Claude statusLine in $claudeSettings."
+        Write-Information -MessageData "Configured Claude statusLine in $claudeSettings." -InformationAction Continue
         return [ordered]@{ settings_path = $claudeSettings; command = $command }
     }
 
@@ -420,12 +486,18 @@ function Configure-OptionalStatusLine {
         if ($existingProp.Value -is [pscustomobject] -and $null -ne $existingProp.Value.PSObject.Properties['command']) {
             $existingCmd = [string]$existingProp.Value.command
         }
-        $prevCmd = if ($null -ne $PreviousOwned -and $null -ne $PreviousOwned.PSObject.Properties['command']) {
-            [string]$PreviousOwned.command
-        } else { $null }
+        $prevCmd = $null
+        if ($null -ne $PreviousOwned) {
+            if ($PreviousOwned -is [collections.IDictionary] -and $PreviousOwned.Contains('command')) {
+                $prevCmd = [string]$PreviousOwned['command']
+            }
+            elseif ($null -ne $PreviousOwned.PSObject.Properties['command']) {
+                $prevCmd = [string]$PreviousOwned.command
+            }
+        }
 
         if ($existingCmd -ne $command -and ($null -eq $prevCmd -or $existingCmd -ne $prevCmd)) {
-            Write-Output "Preserved existing Claude statusLine in $claudeSettings."
+            Write-Information -MessageData "Preserved existing Claude statusLine in $claudeSettings." -InformationAction Continue
             return $null
         }
     }
@@ -438,7 +510,7 @@ function Configure-OptionalStatusLine {
         $parsed.statusLine = $newStatusLine
     }
     Write-JsonAtomic -Path $claudeSettings -Value $parsed
-    Write-Output "Configured Claude statusLine in $claudeSettings."
+    Write-Information -MessageData "Configured Claude statusLine in $claudeSettings." -InformationAction Continue
     return [ordered]@{ settings_path = $claudeSettings; command = $command }
 }
 
@@ -511,6 +583,15 @@ $downloadTemp = Join-Path $env:TEMP "hqlivepublic-stage-$stagingId"
 $backupRoot = Join-Path $programsRoot ".HQLivePublic-backup-$stagingId"
 $effectiveMode = $AppMode
 $swapped = $false
+$taskRegistered = $false
+$settingsUpdated = $false
+$priorSettingsExisted = Test-Path -LiteralPath $settingsPath -PathType Leaf
+$priorSettingsBytes = if ($priorSettingsExisted) { [IO.File]::ReadAllBytes($settingsPath) } else { $null }
+$hadShortcutBefore = Test-Path -LiteralPath $shortcutPath -PathType Leaf
+$shortcutCreated = $false
+$hadRunValueBefore = (Test-Path -LiteralPath $runKey) -and ((Get-Item -LiteralPath $runKey).GetValueNames() -contains $runValueName)
+$priorRunValue = if ($hadRunValueBefore) { (Get-ItemProperty -LiteralPath $runKey -Name $runValueName).$runValueName } else { $null }
+$runValueModified = $false
 
 try {
     New-Item -ItemType Directory -Path $stagingRoot -Force | Out-Null
@@ -524,28 +605,28 @@ try {
     }
     elseif ($AppMode -eq 'Release') {
         Write-Output "Staging app from release v$version..."
-        Stage-AppFromRelease -Version $version -RepoSlug $repoSlug -LocalReleaseDir $ReleaseDir -TempRoot $downloadTemp -OutAppDir $stagedApp
+        $release = Fetch-ReleaseAssets -Version $version -RepoSlug $repoSlug -LocalReleaseDir $ReleaseDir -TempRoot $downloadTemp
+        if (-not $release.Available) {
+            throw "Release v$version unavailable: $($release.Reason)"
+        }
+        Install-StagedReleaseAssets -ZipPath $release.ZipPath -ShaPath $release.ShaPath -OutAppDir $stagedApp
         $effectiveMode = 'Release'
     }
     else {
-        try {
-            Write-Output "Checking for release v$version..."
-            Stage-AppFromRelease -Version $version -RepoSlug $repoSlug -LocalReleaseDir $ReleaseDir -TempRoot $downloadTemp -OutAppDir $stagedApp
+        Write-Output "Checking for release v$version..."
+        $release = Fetch-ReleaseAssets -Version $version -RepoSlug $repoSlug -LocalReleaseDir $ReleaseDir -TempRoot $downloadTemp
+        if ($release.Available) {
+            # Fail closed on checksum mismatch, corrupt archive, or incomplete payload.
+            Install-StagedReleaseAssets -ZipPath $release.ZipPath -ShaPath $release.ShaPath -OutAppDir $stagedApp
             $effectiveMode = 'Release'
         }
-        catch {
-            $releaseErr = $_.Exception.Message
-            if (Test-DotNet10Sdk) {
-                Write-Warning "Release v$version unavailable ($releaseErr). Falling back to building from source with local .NET 10 SDK."
-                if (Test-Path -LiteralPath $stagedApp) {
-                    Remove-Item -LiteralPath $stagedApp -Recurse -Force
-                }
-                Stage-AppFromSource -OutAppDir $stagedApp
-                $effectiveMode = 'Source'
-            }
-            else {
-                throw "Release v$version unavailable ($releaseErr) and .NET 10 SDK is not installed for source builds."
-            }
+        elseif (Test-DotNet10Sdk) {
+            Write-Output "No release v$version was found ($($release.Reason)). Falling back to -AppMode Source with local .NET 10 SDK."
+            Stage-AppFromSource -OutAppDir $stagedApp
+            $effectiveMode = 'Source'
+        }
+        else {
+            throw "No release v$version was found ($($release.Reason)) and .NET 10 SDK is not installed for source builds. Install .NET 10 SDK and pass -AppMode Source."
         }
     }
 
@@ -560,12 +641,8 @@ try {
     New-Item -ItemType Directory -Path $stagedStatuslineDir -Force | Out-Null
     Copy-Item -LiteralPath $statuslineSrc -Destination (Join-Path $stagedStatuslineDir 'statusline.py') -Force
 
-    # Capture previous heartbeat timestamp before stopping/updating so we verify a NEW heartbeat.
-    $previousLastPass = $null
-    $existingSnap = Read-JsonFile -Path (Join-Path $resolvedDataDir 'agents.json')
-    if ($existingSnap -and $existingSnap.heartbeats -and $existingSnap.heartbeats.local -and $existingSnap.heartbeats.local.last_pass) {
-        $previousLastPass = [string]$existingSnap.heartbeats.local.last_pass
-    }
+    # Capture previous heartbeat timestamp safely (handles empty model keys / unreadable snapshots).
+    $previousLastPass = Read-SnapshotLastPass -SnapshotPath (Join-Path $resolvedDataDir 'agents.json') -PythonExe $basePython
 
     # --- 4. Stop ONLY our existing public task and public processes, then swap ---
     $installedExe = Join-Path $resolvedInstallRoot 'app\HQLivePublic.exe'
@@ -595,7 +672,7 @@ try {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [IO.File]::WriteAllText($pthPath, $collectorInstalled + "`n", $utf8NoBom)
 
-    # --- 5. Seed prices if missing, initialize config, merge app data_folder ---
+    # --- 5. Seed prices if missing and initialize collector config ---
     $pricesDest = Join-Path $resolvedDataDir 'prices.json'
     $pricesSrc = Join-Path $repoRoot 'prices.json'
     if (-not (Test-Path -LiteralPath $pricesDest -PathType Leaf) -and (Test-Path -LiteralPath $pricesSrc -PathType Leaf)) {
@@ -607,20 +684,9 @@ try {
         throw "Collector init failed with exit code $LASTEXITCODE."
     }
 
-    $appSettingsObj = Read-JsonFile -Path $settingsPath
-    if ($null -eq $appSettingsObj -or $appSettingsObj -isnot [pscustomobject]) {
-        $appSettingsObj = [pscustomobject]@{ data_folder = $resolvedDataDir }
-    }
-    elseif ($null -eq $appSettingsObj.PSObject.Properties['data_folder']) {
-        $appSettingsObj | Add-Member -NotePropertyName 'data_folder' -NotePropertyValue $resolvedDataDir
-    }
-    else {
-        $appSettingsObj.data_folder = $resolvedDataDir
-    }
-    Write-JsonAtomic -Path $settingsPath -Value $appSettingsObj
-
     # --- 6. Register and start collector task, wait for a NEW healthy heartbeat ---
     Register-CollectorTask -TaskName $taskName -PythonwExe $venvPythonw -CollectorWorkdir $collectorInstalled -SelectedDataDir $resolvedDataDir
+    $taskRegistered = $true
     Start-ScheduledTask -TaskName $taskName
 
     $deadline = (Get-Date).AddSeconds(30)
@@ -643,7 +709,20 @@ try {
         throw "Collector task '$taskName' did not produce a new healthy heartbeat within 30 seconds."
     }
 
-    # --- 7. Optional status line integration ---
+    # --- 7. Persist app data_folder (only after heartbeat succeeds) and optional status line ---
+    $appSettingsObj = Read-JsonFile -Path $settingsPath
+    if ($null -eq $appSettingsObj -or $appSettingsObj -isnot [pscustomobject]) {
+        $appSettingsObj = [pscustomobject]@{ data_folder = $resolvedDataDir }
+    }
+    elseif ($null -eq $appSettingsObj.PSObject.Properties['data_folder']) {
+        $appSettingsObj | Add-Member -NotePropertyName 'data_folder' -NotePropertyValue $resolvedDataDir
+    }
+    else {
+        $appSettingsObj.data_folder = $resolvedDataDir
+    }
+    Write-JsonAtomic -Path $settingsPath -Value $appSettingsObj
+    $settingsUpdated = $true
+
     $ownedStatusLine = if ($prior -and $prior.PSObject.Properties['owned_statusline']) { $prior.owned_statusline } else { $null }
     $installedStatusline = Join-Path $resolvedInstallRoot 'statusline\statusline.py'
     if ($EnableStatusLine) {
@@ -654,16 +733,29 @@ try {
             -PreviousOwned $ownedStatusLine
     }
 
-    # --- 8. Start menu shortcut, startup entry update if already enabled, manifest ---
+    # --- 8. Start menu shortcut, reconcile startup entry with settings.json, manifest ---
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($shortcutPath)
     $shortcut.TargetPath = $installedExe
     $shortcut.WorkingDirectory = Split-Path -Parent $installedExe
     $shortcut.Description = 'HQ Live Public Edition - local AI agent monitor'
     $shortcut.Save()
+    if (-not $hadShortcutBefore) {
+        $shortcutCreated = $true
+    }
 
-    if ((Test-Path -LiteralPath $runKey) -and ((Get-Item -LiteralPath $runKey).GetValueNames() -contains $runValueName)) {
+    $hasStartProp = $null -ne $appSettingsObj.PSObject.Properties['start_with_windows']
+    $startWithWindows = $hasStartProp -and ($appSettingsObj.start_with_windows -eq $true)
+    if ($startWithWindows -or ($hadRunValueBefore -and -not $hasStartProp)) {
+        if (-not (Test-Path -LiteralPath $runKey)) {
+            New-Item -Path $runKey -Force | Out-Null
+        }
         Set-ItemProperty -LiteralPath $runKey -Name $runValueName -Value ('"{0}" --minimized' -f $installedExe)
+        $runValueModified = $true
+    }
+    elseif ($hadRunValueBefore -and $hasStartProp -and -not $startWithWindows) {
+        Remove-ItemProperty -LiteralPath $runKey -Name $runValueName -ErrorAction SilentlyContinue
+        $runValueModified = $true
     }
 
     $manifest = [ordered]@{
@@ -700,6 +792,29 @@ try {
 catch {
     $failure = $_
     Write-Warning "Install failed: $($failure.Exception.Message)"
+    if ($settingsUpdated) {
+        try {
+            if ($priorSettingsExisted) {
+                [IO.File]::WriteAllBytes($settingsPath, $priorSettingsBytes)
+            }
+            elseif (Test-Path -LiteralPath $settingsPath -PathType Leaf) {
+                Remove-Item -LiteralPath $settingsPath -Force -ErrorAction SilentlyContinue
+            }
+        }
+        catch {}
+    }
+    if ($runValueModified) {
+        try {
+            if ($hadRunValueBefore) {
+                if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey -Force | Out-Null }
+                Set-ItemProperty -LiteralPath $runKey -Name $runValueName -Value $priorRunValue
+            }
+            elseif ((Test-Path -LiteralPath $runKey) -and ((Get-Item -LiteralPath $runKey).GetValueNames() -contains $runValueName)) {
+                Remove-ItemProperty -LiteralPath $runKey -Name $runValueName -ErrorAction SilentlyContinue
+            }
+        }
+        catch {}
+    }
     if ($swapped -and (Test-Path -LiteralPath $backupRoot)) {
         Write-Warning 'Restoring previous working HQ Live Public installation...'
         try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch {}
@@ -715,6 +830,21 @@ catch {
                 Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
             }
             catch {}
+        }
+    }
+    elseif ($swapped) {
+        Write-Warning 'Rolling back failed first HQ Live Public installation...'
+        if ($taskRegistered) {
+            try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch {}
+            try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+        }
+        Stop-OwnedProcesses -ExpectedExe (Join-Path $resolvedInstallRoot 'app\HQLivePublic.exe') -ExpectedVenvDir (Join-Path $resolvedInstallRoot '.venv')
+        Start-Sleep -Milliseconds 300
+        if (Test-Path -LiteralPath $resolvedInstallRoot) {
+            Remove-Item -LiteralPath $resolvedInstallRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ($shortcutCreated -and (Test-Path -LiteralPath $shortcutPath -PathType Leaf)) {
+            Remove-Item -LiteralPath $shortcutPath -Force -ErrorAction SilentlyContinue
         }
     }
     throw $failure

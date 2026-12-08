@@ -283,3 +283,134 @@ def test_default_collection_never_uses_network_or_subprocesses(isolated_env, tmp
     assert main(["init", "--data", str(data)]) == 0
     assert main(["run", "--once", "--data", str(data)]) == 0
     assert main(["doctor", "--data", str(data), "--json"]) == 0
+
+
+def _extract_ps_functions(tmp_path: Path, script_path: Path, func_names: list[str]) -> str:
+    """Extract top-level PowerShell function definitions cleanly via PS 5.1 AST."""
+    extractor = tmp_path / "extract_fns.ps1"
+    extractor.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        "$scriptPath = $args[0]\n"
+        "$names = $args[1..($args.Length - 1)]\n"
+        "$errs = $null\n"
+        "$ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$null, [ref]$errs)\n"
+        "if ($errs) { throw ($errs -join '; ') }\n"
+        "foreach ($n in $names) {\n"
+        "  $fn = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $n }, $true) | Select-Object -First 1\n"
+        "  if (-not $fn) { throw \"Function $n not found in $scriptPath\" }\n"
+        "  Write-Output $fn.Extent.Text\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    res = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(extractor), str(script_path), *func_names],
+        capture_output=True, text=True, check=True,
+    )
+    return res.stdout
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell 5.1 only")
+def test_powershell_scripts_parse_and_helpers_work_in_ps51(tmp_path):
+    repo_root = Path(__file__).resolve().parents[2]
+    ps_files = [
+        repo_root / "scripts" / "install.ps1",
+        repo_root / "scripts" / "uninstall.ps1",
+        repo_root / "scripts" / "check-after-reboot.ps1",
+        repo_root / "scripts" / "tests" / "install-smoke.ps1",
+    ]
+
+    # 1. AST parse check for all .ps1 files under Windows PowerShell 5.1.
+    parse_script = tmp_path / "parse_check.ps1"
+    parse_script.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        "foreach ($f in $args) {\n"
+        "  $errors = $null\n"
+        "  $null = [System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$errors)\n"
+        "  if ($errors) { throw \"Parse error in ${f}: $errors\" }\n"
+        "}\n"
+        "Write-Output 'AST_OK'\n",
+        encoding="utf-8",
+    )
+    res = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(parse_script), *[str(p) for p in ps_files]],
+        capture_output=True, text=True, check=True,
+    )
+    assert "AST_OK" in res.stdout
+
+    # 2. Exercise extracted functions in isolation (tmp_path only, no tasks/registry/user profile writes).
+    install_ps1 = repo_root / "scripts" / "install.ps1"
+    uninstall_ps1 = repo_root / "scripts" / "uninstall.ps1"
+    funcs = "\n\n".join([
+        _extract_ps_functions(tmp_path, install_ps1, [
+            "Write-JsonAtomic",
+            "Test-PythonCandidate",
+            "Read-SnapshotLastPass",
+            "Configure-OptionalStatusLine",
+            "Fetch-ReleaseAssets",
+        ]),
+        _extract_ps_functions(tmp_path, uninstall_ps1, ["Test-ExactOwnedDirectory"]),
+    ])
+
+    # Snapshot with empty-string key in by_model (rejected by PS 5.1 ConvertFrom-Json).
+    snap_empty_key = tmp_path / "agents.json"
+    write_json(snap_empty_key, {
+        "schema": 1,
+        "totals": {"today": {"by_project": [{"project": "p", "total": 10, "by_model": {"": 10}}]}},
+        "heartbeats": {"local": {"last_pass": "2026-12-08T12:00:00+00:00"}},
+    })
+    snap_corrupt = tmp_path / "corrupt.json"
+    snap_corrupt.write_text("{broken json", encoding="utf-8")
+
+    # Local directories for Test-ExactOwnedDirectory.
+    expected_root = tmp_path / "Programs" / "HQLivePublic"
+    sibling_root = tmp_path / "Programs" / "OtherApp"
+    expected_root.mkdir(parents=True)
+    sibling_root.mkdir(parents=True)
+
+    # Local release dir with ZIP but missing .sha256 -> must throw (not report Available=$false).
+    bad_rel = tmp_path / "bad-rel"
+    bad_rel.mkdir()
+    (bad_rel / "HQLivePublic-win-x64.zip").write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+    empty_rel = tmp_path / "empty-rel"
+    empty_rel.mkdir()
+
+    claude_cfg = tmp_path / "claude-cfg"
+    harness = tmp_path / "harness.ps1"
+    harness.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        + funcs
+        + "\n"
+        + "$pyExe = Test-PythonCandidate -Command $args[0]\n"
+        + "if (-not $pyExe) { throw 'Test-PythonCandidate failed for sys.executable' }\n"
+        + "$lp = Read-SnapshotLastPass -SnapshotPath $args[1] -PythonExe $pyExe\n"
+        + "if ($lp -ne '2026-12-08T12:00:00+00:00') { throw \"Unexpected last_pass: $lp\" }\n"
+        + "$lpBad = Read-SnapshotLastPass -SnapshotPath $args[2] -PythonExe $pyExe\n"
+        + "if ($null -ne $lpBad) { throw \"Expected null for corrupt snapshot, got: $lpBad\" }\n"
+        + "if (-not (Test-ExactOwnedDirectory -Candidate $args[3] -ExpectedExact $args[3])) { throw 'Exact dir match failed' }\n"
+        + "if (Test-ExactOwnedDirectory -Candidate $args[4] -ExpectedExact $args[3]) { throw 'Sibling dir falsely matched' }\n"
+        + "$env:CLAUDE_CONFIG_DIR = $args[5]\n"
+        + "$owned = Configure-OptionalStatusLine -VenvPython $pyExe -StatusLineScript 'C:\\s.py' -SelectedDataDir 'C:\\d1' -PreviousOwned $null\n"
+        + "if ($owned -is [array]) { throw 'Configure-OptionalStatusLine returned array instead of ownership record' }\n"
+        + "if ($owned.command -notlike '*C:\\d1*') { throw 'Unexpected owned command' }\n"
+        + "$owned2 = Configure-OptionalStatusLine -VenvPython $pyExe -StatusLineScript 'C:\\s.py' -SelectedDataDir 'C:\\d2' -PreviousOwned $owned\n"
+        + "if ($owned2 -is [array] -or $owned2.command -notlike '*C:\\d2*') { throw 'DataDir update did not update owned statusLine' }\n"
+        + "$relMissing = Fetch-ReleaseAssets -Version '0.1.0' -RepoSlug '' -LocalReleaseDir $args[6] -TempRoot $args[8]\n"
+        + "if ($relMissing.Available) { throw 'Empty release dir reported Available=true' }\n"
+        + "$shaMissingThrew = $false\n"
+        + "try { $null = Fetch-ReleaseAssets -Version '0.1.0' -RepoSlug '' -LocalReleaseDir $args[7] -TempRoot $args[8] } catch { $shaMissingThrew = $true }\n"
+        + "if (-not $shaMissingThrew) { throw 'Missing .sha256 did not fail closed' }\n"
+        + "Write-Output \"HELPERS_OK|$pyExe\"\n",
+        encoding="utf-8",
+    )
+    stage_tmp = tmp_path / "stage-tmp"
+    stage_tmp.mkdir()
+    res2 = subprocess.run(
+        [
+            "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(harness),
+            sys.executable, str(snap_empty_key), str(snap_corrupt),
+            str(expected_root), str(sibling_root), str(claude_cfg),
+            str(empty_rel), str(bad_rel), str(stage_tmp),
+        ],
+        capture_output=True, text=True, check=True,
+    )
+    assert "HELPERS_OK|" in res2.stdout

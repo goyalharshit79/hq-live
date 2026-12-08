@@ -85,6 +85,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         shell: pwsh
         run: |
@@ -92,5 +93,6 @@ jobs:
           $zip = 'release-staging\HQLivePublic-win-x64.zip'
           $sha = 'release-staging\HQLivePublic-win-x64.zip.sha256'
           gh release create $env:TAG_NAME $zip $sha `
+            --repo $env:GH_REPO `
             --title "HQ Live Public Edition $env:TAG_NAME" `
             --generate-notes

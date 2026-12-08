@@ -83,17 +83,19 @@ try {
     Compress-Archive -Path (Join-Path (Split-Path -Parent $manifest.app_exe) '*') -DestinationPath $zipPath -Force
     $validHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
-    # 3. Checksum mismatch must fail closed AND preserve the existing working installation.
+    # 3. Checksum mismatch must fail closed (both Release and Auto) AND preserve the existing working installation.
     [IO.File]::WriteAllText($shaPath, ('0' * 64) + "  HQLivePublic-win-x64.zip`n")
-    $checksumFailed = $false
-    try {
-        & $installScript -AppMode Release -ReleaseDir $stagedReleaseDir -NoLaunch
+    foreach ($badMode in @('Release', 'Auto')) {
+        $checksumFailed = $false
+        try {
+            & $installScript -AppMode $badMode -ReleaseDir $stagedReleaseDir -NoLaunch
+        }
+        catch {
+            $checksumFailed = $true
+        }
+        Assert-True $checksumFailed "$badMode install with invalid checksum should have failed closed."
+        Assert-True (Test-Path -LiteralPath $manifest.app_exe -PathType Leaf) "Existing app disappeared after failed $badMode checksum."
     }
-    catch {
-        $checksumFailed = $true
-    }
-    Assert-True $checksumFailed 'Release install with invalid checksum should have failed.'
-    Assert-True (Test-Path -LiteralPath $manifest.app_exe -PathType Leaf) 'Existing app disappeared after failed checksum.'
 
     # 4. Valid staged Release reinstall without flags reuses DataDir and preserves config + prices.
     [IO.File]::WriteAllText($shaPath, "$validHash  HQLivePublic-win-x64.zip`n")
@@ -110,8 +112,9 @@ try {
     $doctor = ($doctorJson -join "`n") | ConvertFrom-Json
     Assert-True ($doctor.ok -eq $true) 'Doctor report ok != true.'
 
-    # 6. Producer/consumer drift check: collect fixture-driven output in Python, then deserialize through C# SnapshotReader.
+    # 6. Producer/consumer drift check: collect fixture-driven output in Python, then deserialize under .NET 10 via dotnet test.
     $contractDir = Join-Path $env:TEMP ('hqlive-contract-' + [guid]::NewGuid().ToString('N'))
+    $prevContractEnv = $env:HQLIVE_CONTRACT_DATA_DIR
     try {
         $fixtureClaude = Join-Path $contractDir 'claude\projects\sample'
         New-Item -ItemType Directory -Path $fixtureClaude -Force | Out-Null
@@ -123,20 +126,17 @@ try {
         & $manifest.python_exe -I -m hqlive run --once --data $contractData | Out-Null
         Assert-True ($LASTEXITCODE -eq 0) 'Contract fixture collection failed.'
 
-        $coreDll = Join-Path $repoRoot 'app\tests\HqLive.Core.Tests\bin\Release\net10.0\HqLive.Core.dll'
-        if (-not (Test-Path -LiteralPath $coreDll -PathType Leaf)) {
-            & dotnet build (Join-Path $repoRoot 'app\tests\HqLive.Core.Tests') -c Release | Out-Null
-        }
-        Assert-True (Test-Path -LiteralPath $coreDll -PathType Leaf) "HqLive.Core.dll not found at $coreDll"
-        Add-Type -Path $coreDll
-        $reader = New-Object HqLive.Core.SnapshotReader
-        $snap = $reader.ReadAsync($contractData).GetAwaiter().GetResult()
-        Assert-True ($null -ne $snap) 'C# SnapshotReader returned null for Python collector output.'
-        Assert-True ($snap.Schema -eq 1) "Unexpected schema $($snap.Schema)."
-        Assert-True ($snap.Heartbeats.ContainsKey('local')) 'C# Snapshot missing local heartbeat.'
-        Assert-True ($snap.Machines.ContainsKey('local')) 'C# Snapshot missing local machine status.'
+        $env:HQLIVE_CONTRACT_DATA_DIR = $contractData
+        & dotnet test (Join-Path $repoRoot 'app\tests\HqLive.Core.Tests') -c Release --filter 'FullyQualifiedName~SnapshotDeserializesCollectorContractOutput'
+        Assert-True ($LASTEXITCODE -eq 0) 'C# .NET 10 SnapshotReader contract test failed for Python collector output.'
     }
     finally {
+        if ($null -eq $prevContractEnv) {
+            Remove-Item Env:HQLIVE_CONTRACT_DATA_DIR -ErrorAction SilentlyContinue
+        }
+        else {
+            $env:HQLIVE_CONTRACT_DATA_DIR = $prevContractEnv
+        }
         Remove-Item -LiteralPath $contractDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
