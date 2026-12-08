@@ -1,21 +1,22 @@
 # HQ Live Public Edition - STATUS
 
 ## State
-Public edition implementation in progress on branch `public-edition`.
-- Target: single-device (`local`) Windows x64 desktop monitor and Python collector with per-user install (`HQLivePublic`).
-- Scope: Claude Code CLI, Claude Desktop enrichment, Codex rollouts and companion links, and read-only OpenCode SQLite.
+Public edition implementation complete on branch `public-edition` (v0.1.0).
+- Single-device (`local`) Python collector with auto-discovery (`init`, `collect`, `run`, `doctor --json`), shared writer lock, and zero runtime network/AI calls.
+- Simplified WinUI 3 app (`HQLivePublic.exe`) with 5 destinations (Overview, Canvas, Agents, Projects, Settings) under isolated public identities (`%LOCALAPPDATA%\Programs\HQLivePublic`, `%LOCALAPPDATA%\HQLivePublic`).
+- Per-user installer/uninstaller (`scripts/install.ps1`, `scripts/uninstall.ps1`), reboot check, smoke test script, `AGENTS.md`, `CLAUDE.md`, and GitHub Actions CI/Release workflows.
 
 ## Next
-- WP2: local-only collector contract, source discovery, single-writer lock, and upgraded `doctor`.
-- WP3: simplified WinUI app (Overview, Canvas, Agents, Projects, Settings) under `HQLivePublic` identity.
-- WP4: per-user `install.ps1` / `uninstall.ps1`, statusline data-dir flag, and smoke test script.
-- WP5: agent runbook (`AGENTS.md`, `CLAUDE.md`), `README.md`, CI/release workflows, and privacy scrub.
+- Build and run xUnit tests on a machine with the .NET 10 SDK (`dotnet test app\tests\HqLive.Core.Tests -c Release` and `dotnet build app\HqLive.sln -c Release -p:Platform=x64`).
+- Run `scripts/tests/install-smoke.ps1` in a disposable Windows x64 user profile.
+- Choose public repository namespace, author identity, and license before publishing a clean root commit.
 
 ## Due
 None set.
 
 ## Blockers
-- Build/xUnit verification requires a machine with the .NET 10 SDK.
+- `.NET 10 SDK` is not installed on this machine; C# build/xUnit tests are pending on a build-capable machine.
 
 ## Last session
-- WP1: established public-edition `.gitignore` boundaries and initialized public status tracking.
+- Implemented WP1–WP5, tests/fixtures, and full working-tree privacy scrub on `public-edition`.
+- Verified: pytest (collector + statusline + public setup + slow benchmark), temp-dir `init`/`run --once`/`doctor --json`, PowerShell AST parse checks on all scripts, UTF-8 BOM check on all app sources, and privacy grep scan.

@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [public-edition, main]
+  pull_request:
+    branches: [public-edition, main]
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    name: Python tests (${{ matrix.python-version }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install pytest
+        run: python -m pip install pytest
+      - name: Run pytest (collector + statusline)
+        run: python -m pytest -q
+      - name: Verify PowerShell script syntax
+        shell: pwsh
+        run: |
+          $files = @(
+            'scripts/install.ps1',
+            'scripts/uninstall.ps1',
+            'scripts/check-after-reboot.ps1',
+            'scripts/tests/install-smoke.ps1'
+          )
+          foreach ($f in $files) {
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors)
+            if ($errors) {
+              Write-Error "Parse errors in ${f}: $errors"
+              exit 1
+            }
+          }
+
+  dotnet-build-and-test:
+    name: Build WinUI app and run xUnit tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Run xUnit tests
+        run: dotnet test app\tests\HqLive.Core.Tests -c Release
+      - name: Build WinUI solution (x64)
+        run: dotnet build app\HqLive.sln -c Release -p:Platform=x64
+      - name: Publish self-contained win-x64 app
+        run: dotnet publish app\src\HqLive.App -c Release -r win-x64 --self-contained true -o dist\public-win-x64
+      - name: Verify publish artifacts
+        shell: pwsh
+        run: |
+          foreach ($rel in @('HQLivePublic.exe', 'HQLivePublic.pri', 'Assets\hq-live.ico')) {
+            $p = Join-Path 'dist\public-win-x64' $rel
+            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
+              Write-Error "Missing expected publish file: $p"
+              exit 1
+            }
+          }
