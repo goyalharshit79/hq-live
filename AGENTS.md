@@ -4,12 +4,14 @@ This runbook lets any coding agent install, verify, repair, or uninstall **HQ Li
 
 ## 1. Clone and enter the checkout
 
-Clone the supplied repository URL into a user-writable local folder (never inside `%LOCALAPPDATA%\Programs\HQLivePublic` or the data folder):
+Clone the `public-edition` branch from the supplied repository URL into a user-writable local folder (never inside `%LOCALAPPDATA%\Programs\HQLivePublic` or the data folder) and verify the active branch:
 
 ```powershell
 $checkout = Join-Path $env:USERPROFILE 'src\hq-live'
-git clone <REPO_URL> $checkout
+git clone --branch public-edition <REPO_URL> $checkout
 Set-Location -LiteralPath $checkout
+$branch = (git branch --show-current).Trim()
+if ($branch -ne 'public-edition') { throw "Expected branch 'public-edition', got '$branch'" }
 ```
 
 ## 2. Preflight prerequisites
@@ -25,7 +27,7 @@ $env:PROCESSOR_ARCHITECTURE
 # 2. Python 3.12+ with venv and pythonw.exe (3.14+ adds zstd support for compressed Codex rollouts)
 py -3 -c "import os, sys, venv; exe = sys.executable; print(sys.version, exe, os.path.isfile(os.path.join(os.path.dirname(exe), 'pythonw.exe')))"
 
-# 3. Optional: .NET 10 SDK (only required for -AppMode Source or unreleased checkouts)
+# 3. .NET 10 SDK (required for -AppMode Source, including until a GitHub release v<VERSION> exists)
 dotnet --list-sdks
 ```
 
@@ -36,20 +38,20 @@ If prerequisites are missing, install them and repeat the preflight checks above
   winget install --id Python.Python.3.14 -e
   ```
   (Or `winget install --id Python.Python.3.12 -e` if 3.14 is unavailable.)
-- **.NET 10 SDK (only if building from source):**
+- **.NET 10 SDK (required for `-AppMode Source` and unreleased checkouts):**
   ```powershell
   winget install --id Microsoft.DotNet.SDK.10 -e
   ```
 
 ## 3. Install HQ Live Public Edition
 
-Run the per-user installer from the checkout root (no admin privileges required):
+Until a GitHub release `v<VERSION>` exists on the repository, install with `-AppMode Source` (requires the .NET 10 SDK):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\scripts\install.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -AppMode Source
 ```
 
-From an interactive shell inside the checkout root:
+Once a matching GitHub release `v<VERSION>` is published, you can omit `-AppMode Source` to use the default `-AppMode Auto` from the checkout root (no admin privileges required):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
@@ -59,12 +61,12 @@ Inspect `$LASTEXITCODE` — it must be `0`.
 
 ### Common options
 
-- **Default (`-AppMode Auto`):** Downloads `HQLivePublic-win-x64.zip` and its `.sha256` digest for tag `v<VERSION>` from GitHub Releases, verifies the SHA-256 checksum before extraction, and falls back to building from source if no matching release exists and the .NET 10 SDK is installed.
+- **Default (`-AppMode Auto`):** Checks for `HQLivePublic-win-x64.zip` and its `.sha256` digest on GitHub Releases for tag `v<VERSION>`. If found, it verifies the SHA-256 checksum and archive integrity before extraction (failing closed on checksum or payload errors). If no release is found and the .NET 10 SDK is installed, it prints a clear message stating that it fell back to `-AppMode Source` because no release was found.
 - **Force release ZIP only:**
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -AppMode Release
   ```
-- **Force source build (development / unreleased checkouts):**
+- **Force source build (required until a release `v<VERSION>` exists on the repository; requires .NET 10 SDK):**
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -AppMode Source
   ```

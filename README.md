@@ -6,20 +6,28 @@ A native Windows x64 tray app and local Python collector for monitoring AI codin
 
 Paste this prompt into Claude Code, Codex, or another coding agent along with this repository's URL:
 
-> Set up HQ Live for my Windows account using this repository's AGENTS.md
+> Set up HQ Live Public Edition for my Windows account from branch `public-edition` using this repository's AGENTS.md
 
-The agent will follow [`AGENTS.md`](AGENTS.md) to clone, verify prerequisites, install, and confirm a healthy collector heartbeat.
+The agent will follow [`AGENTS.md`](AGENTS.md) to clone branch `public-edition`, verify prerequisites, install, and confirm a healthy collector heartbeat.
 
 ## One-command PowerShell install
 
 On Windows 10 (build 17763 / 1809+) or Windows 11 x64 with **Python 3.12+**:
 
+Until a GitHub release `v<VERSION>` exists on the repository, pass `-AppMode Source` (requires the **.NET 10 SDK**):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -AppMode Source
+```
+
+Once a matching GitHub release `v<VERSION>` is published, `-AppMode Auto` is the default:
+
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 ```
 
-- **Default (`-AppMode Auto`):** Downloads the version-matched `HQLivePublic-win-x64.zip` and `.sha256` checksum from GitHub Releases (no .NET SDK required), validates the checksum before extracting, and falls back to a local source build if no matching release exists and the .NET 10 SDK is installed.
-- **Build from source:** `.\scripts\install.ps1 -AppMode Source` (requires .NET 10 SDK).
+- **Default (`-AppMode Auto`):** Checks for the version-matched `HQLivePublic-win-x64.zip` and `.sha256` checksum on GitHub Releases (no .NET SDK required), validates the checksum and archive before extracting (failing closed on checksum or payload errors), and prints a clear message if it falls back to `-AppMode Source` because no release was found.
+- **Build from source (required until a release `v<VERSION>` exists):** `.\scripts\install.ps1 -AppMode Source` (requires .NET 10 SDK).
 - **Custom local data folder:** `.\scripts\install.ps1 -DataDir "C:\Data\hqlive"` (keeps the app and scheduled collector task pointed at the same folder).
 - **Optional Claude Code status line:** `.\scripts\install.ps1 -EnableStatusLine` (off by default; preserves any existing custom `statusLine` in Claude settings).
 - **Unsigned release note:** If an initial release binary is unsigned, Windows Defender SmartScreen may display a prompt on first launch ("More info" -> "Run anyway").
@@ -29,7 +37,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 - **Windows x64**, build 17763 (Windows 10 1809) or newer. No administrator privileges required.
 - **Python 3.12+** with `venv` and `pythonw.exe` (stdlib-only at runtime; no third-party packages required).
   - **Compressed Codex rollouts (`.jsonl.zst`):** The collector checks for Python's stdlib `compression.zstd` module (available in **Python 3.14+**). On Python 3.12–3.13, uncompressed `.jsonl` rollouts work normally and `.jsonl.zst` archives are counted in `skipped_zst`.
-- **.NET 10 SDK** is only needed when building from source (`-AppMode Source`).
+- **.NET 10 SDK** is required when building from source (`-AppMode Source`), including until a GitHub release `v<VERSION>` exists on the repository.
 
 ## What it reads
 
