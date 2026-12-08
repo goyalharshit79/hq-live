@@ -18,13 +18,8 @@ def _statusline(path):
     return samples
 
 
-def _account(path):
-    samples = _statusline(path)
-    return {name: (stamp, "account", used, reset) for name, (stamp, _, used, reset) in samples.items()}
-
-
 def _desktop(path):
-    # Match hq.py's plan-usage reader: t is Unix ms and u holds sd/fh.
+    # t is Unix ms and u holds sd/fh percentages.
     samples = {}
     for row in read_json(path, {}).get("samples", []):
         usage = row.get("u")
@@ -49,26 +44,22 @@ def collect(ctx):
             sources.append(sample)
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         errors.append(f"statusline: {type(exc).__name__}")
-    try:
-        sample = ctx.state.cached(ctx.config.data / "claude-usage.json", _account)
-        if sample is not None:
-            sources.append(sample)
-    except (OSError, ValueError, TypeError, AttributeError) as exc:
-        errors.append(f"account: {type(exc).__name__}")
-    try:
-        for account in ctx.config.claude_desktop_data.iterdir():
-            if not account.is_dir():
-                continue
-            try:
-                sample = ctx.state.cached(account / "plan-usage-history.json", _desktop)
-                if sample is not None:
-                    sources.append(sample)
-            except (OSError, ValueError, TypeError, AttributeError) as exc:
-                errors.append(f"desktop: {type(exc).__name__}")
-    except FileNotFoundError:
-        pass
-    except (OSError, ValueError, TypeError, AttributeError) as exc:
-        errors.append(f"desktop: {type(exc).__name__}")
+    if ctx.config.source_enabled("claude_desktop"):
+        desktop_root = ctx.config.resolved_path("claude_desktop")
+        try:
+            for account in desktop_root.iterdir():
+                if not account.is_dir():
+                    continue
+                try:
+                    sample = ctx.state.cached(account / "plan-usage-history.json", _desktop)
+                    if sample is not None:
+                        sources.append(sample)
+                except (OSError, ValueError, TypeError, AttributeError) as exc:
+                    errors.append(f"desktop: {type(exc).__name__}")
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            errors.append(f"desktop: {type(exc).__name__}")
     ctx.errors.extend(f"limits {message}" for message in errors)
     data = {}
     newest = None

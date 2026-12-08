@@ -5,7 +5,9 @@ from datetime import date, timedelta
 
 from .models import TOKEN_FIELDS
 from .state import sqlite_marks
-from .util import iso_local, local_time
+from .util import iso_local
+
+EXPECTED_TABLES = ("runs", "usage_daily")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -57,7 +59,6 @@ class PassCache:
     prune_day: str
     today: date
     totals: dict
-    recent: list
 
 
 def write_pass(config, now, runs, usage, cache):
@@ -108,11 +109,8 @@ def write_pass(config, now, runs, usage, cache):
         oldest_run = db.execute("SELECT MIN(updated_at) FROM runs").fetchone()[0]
         if refresh:
             totals = _summary(db, today)
-            recent = _recent_usage(db, config.machine, today)
         else:
-            totals, recent = cache.totals, cache.recent
-        # A pull/merge can import worker rows on A while a pass is in progress.
-        # Pick up concurrent commits on the next pass rather than caching this view.
+            totals = cache.totals
         marks_during_read = sqlite_marks(config.data / "usage.sqlite")
         stable = db.execute("PRAGMA data_version").fetchone() == version
     marks = sqlite_marks(config.data / "usage.sqlite")
@@ -123,7 +121,7 @@ def write_pass(config, now, runs, usage, cache):
                       if key[0] not in known_runs and key[1] >= oldest_day}
     retained_usage.update(usage_rows)
     return PassCache(marks if stable else [], run_rows, retained_usage, oldest_run, oldest_day,
-                     today, totals, recent)
+                     today, totals)
 
 
 def _run_values(run):
@@ -133,15 +131,6 @@ def _run_values(run):
 
 def _usage_values(row):
     return tuple(row[field] for field in _USAGE_FIELDS)
-
-
-def _recent_usage(db, machine, today):
-    if machine != "B":
-        return []
-    rows = db.execute(
-        "SELECT * FROM usage_daily WHERE machine = ? AND day >= ? AND day <= ?",
-        (machine, (today - timedelta(days=1)).isoformat(), today.isoformat()))
-    return [dict(zip(_USAGE_FIELDS, row, strict=True)) for row in rows]
 
 
 def _connect(config):
@@ -156,40 +145,9 @@ def _connect(config):
         raise
 
 
-def merge_worker(config, now, worker, runs):
-    with closing(_connect(config)) as db, db:
-        cutoff = now - timedelta(days=config.history_days)
-        _prune(db, cutoff)
-        stamp = worker.get("generated_at")
-        if stamp:
-            db.execute("""CREATE TABLE IF NOT EXISTS worker_import (
-                machine TEXT PRIMARY KEY, generated_at TEXT NOT NULL
-            )""")
-            previous = db.execute("SELECT generated_at FROM worker_import WHERE machine = 'B'").fetchone()
-            if previous != (stamp,):
-                _import_worker(db, worker, runs, cutoff)
-                db.execute("INSERT OR REPLACE INTO worker_import VALUES ('B', ?)", (stamp,))
-        return _summary(db, now.date())
-
-
 def _prune(db, cutoff):
     db.execute("DELETE FROM runs WHERE updated_at < ?", (iso_local(cutoff.timestamp()),))
     db.execute("DELETE FROM usage_daily WHERE day < ?", (cutoff.date().isoformat(),))
-
-
-def _import_worker(db, worker, runs, cutoff):
-    oldest = iso_local(cutoff.timestamp())
-    db.executemany(_UPSERT_RUN, (_run_values(run) for run in runs if run["updated_at"] >= oldest))
-    if "usage_daily_recent" in worker:
-        # The two exported days are complete. Replace that range so a
-        # source correction can also remove a formerly exported row.
-        day = local_time(worker["generated_at"]).date()
-        before = (day - timedelta(days=1)).isoformat()
-        db.execute("DELETE FROM usage_daily WHERE machine = 'B' AND day BETWEEN ? AND ?",
-                   (before, day.isoformat()))
-        db.executemany(_UPSERT_USAGE, (_usage_values(row)
-                                       for row in worker["usage_daily_recent"]
-                                       if row["day"] >= cutoff.date().isoformat()))
 
 
 def _summary(db, today):

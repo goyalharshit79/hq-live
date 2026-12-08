@@ -2,6 +2,7 @@ import ctypes
 import json
 import os
 import re
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from functools import cache
@@ -62,11 +63,45 @@ def staging_path(path: Path):
         temporary.unlink(missing_ok=True)
 
 
-def atomic_json(path: Path, value):
+def atomic_json(path: Path, value, *, indent=None):
     with staging_path(path) as temporary:
         with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(value, ensure_ascii=True, separators=(",", ":")) + "\n")
+            if indent is None:
+                text = json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+            else:
+                text = json.dumps(value, ensure_ascii=True, indent=indent)
+            handle.write(text + "\n")
         os.replace(temporary, path)
+
+
+@contextmanager
+def writer_lock(data: Path):
+    path = data / "state" / "collector.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                try:
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            else:
+                fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def pid_alive(pid):

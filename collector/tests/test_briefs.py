@@ -10,12 +10,12 @@ PARENT, CHILD, QUIET, REMOTE = (f"00000000-0000-4000-8000-0000000000{n}" for n i
 
 
 def user(session, text, when):
-    return {"type": "user", "timestamp": when.isoformat(), "sessionId": session, "cwd": "E:\\Demo\\Core",
+    return {"type": "user", "timestamp": when.isoformat(), "sessionId": session, "cwd": "C:\\Workspace\\sample-app",
             "origin": {"kind": "human"}, "message": {"role": "user", "content": text}}
 
 
 def assistant(session, blocks, when, message_id):
-    return {"type": "assistant", "timestamp": when.isoformat(), "sessionId": session, "cwd": "E:\\Demo\\Core",
+    return {"type": "assistant", "timestamp": when.isoformat(), "sessionId": session, "cwd": "C:\\Workspace\\sample-app",
             "message": {"id": message_id, "model": "claude-sonnet-demo", "stop_reason": "end_turn",
                         "content": blocks}}
 
@@ -62,24 +62,24 @@ def test_start_session_links_child_with_brief_and_report(config):
         user(CHILD, "child first message", now - timedelta(minutes=6)),
         assistant(CHILD, [{"type": "text", "text": "transcript report"}], now - timedelta(minutes=4), "c1"),
     ])
-    # A session whose transcript lives under an ssh-<uuid> project directory still maps.
-    transcript(config, "ssh-abc", QUIET, [user(QUIET, "quiet first message", now - timedelta(minutes=5))])
+    # A session whose transcript lives under an alternate project directory still maps.
+    transcript(config, "alt-abc", QUIET, [user(QUIET, "quiet first message", now - timedelta(minutes=5))])
     desktop(config, "local_parent", PARENT, title="Parent")
     desktop(config, f"local_{CHILD}", CHILD, spawnedFrom={"sessionId": "local_parent"},
             lastTurnReport="desktop report", title="Child")
     desktop(config, f"local_{QUIET}", QUIET, spawnedFrom={"sessionId": "local_parent"},
             lastTurnReport="quiet desktop report")
-    # The child's transcript is on another machine: no run here, so no link and no error.
+    # Missing child transcript: no run here, so no link and no error.
     desktop(config, f"local_{REMOTE}", REMOTE, spawnedFrom={"sessionId": "local_parent"})
-    # The parent is unknown on this machine: skipped gracefully.
+    # Unknown parent: skipped gracefully.
     desktop(config, "local_orphan", "00000000-0000-4000-8000-000000000099",
             spawnedFrom={"sessionId": "local_missing"})
 
     for _ in range(2):  # the second pass is served from the metadata cache
         runs = by_id(collect_snapshot(config))
-        child = runs[f"claude:A:{CHILD}"]
-        quiet = runs[f"claude:A:{QUIET}"]
-        parent = runs[f"claude:A:{PARENT}"]
+        child = runs[f"claude:local:{CHILD}"]
+        quiet = runs[f"claude:local:{QUIET}"]
+        parent = runs[f"claude:local:{PARENT}"]
         assert child["parent_id"] == parent["id"] and quiet["parent_id"] == parent["id"]
         assert set(parent["children"]) == {child["id"], quiet["id"]}
         assert child["task_excerpt"] == " ".join(brief.split())[:2000]
@@ -111,12 +111,12 @@ def test_send_message_follow_ups_are_appended_to_targets(config):
     write_json(sub.with_suffix(".meta.json"), {"toolUseId": "agent-call", "agentType": "general"})
 
     runs = by_id(collect_snapshot(config))
-    task = runs[f"claude:A:{PARENT}/agent-{agent}"]["task_excerpt"]
+    task = runs[f"claude:local:{PARENT}/agent-{agent}"]["task_excerpt"]
     assert task.startswith("original subagent brief\n\n\u21aa follow-up (")
     assert task.count("follow-up (") == 5
     assert "note 6" in task and "note 2" in task and "note 1" not in task
     assert "ignored" not in task and len(task) <= 2000
-    local = runs[f"claude:A:{CHILD}"]["task_excerpt"]
+    local = runs[f"claude:local:{CHILD}"]["task_excerpt"]
     assert local.startswith("child brief\n\n\u21aa follow-up (") and local.endswith("m" * 300)
 
 
@@ -138,8 +138,9 @@ def build_opencode(path, now):
         CREATE TABLE part(id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER,
                           time_updated INTEGER, data TEXT);
     """)
-    for key, parent in (("top", None), ("kid", "top")):
-        db.execute("INSERT INTO session VALUES (?, ?, 'E:\\Demo', ?, NULL, ?, ?)", (key, parent, key, now, now))
+    for key, parent, title in (("top", None, "top"), ("kid", "top", "task-1 | kid")):
+        db.execute("INSERT INTO session VALUES (?, ?, 'C:\\Workspace\\sample-app', ?, NULL, ?, ?)",
+                   (key, parent, title, now, now))
     counter = iter(range(1000))
 
     def message(session, role, created, parts):
@@ -158,7 +159,7 @@ def build_opencode(path, now):
     message("kid", "user", now - 2000, [
         {"type": "text", "synthetic": True, "text": 'Called the Read tool with the following input: {"filePath":"b.md"}'},
         {"type": "text", "synthetic": True,
-         "text": "<path>C:\\b.md</path>\n<type>file</type>\n<content>\n1: Goal: inventory videos\n2: second line\n\n"
+         "text": "<path>C:\\b.md</path>\n<type>file</type>\n<content>\n1: Goal: inventory files\n2: second line\n\n"
                  "(End of file - total 2 lines)\n</content>"},
         {"type": "file", "filename": "b.md"}])
     message("kid", "assistant", now - 1000, [{"type": "text", "text": "kid done"}])
@@ -171,10 +172,12 @@ def test_opencode_task_and_report(config):
     build_opencode(config.opencode_db, now)
     for _ in range(2):
         runs = by_id(collect_snapshot(config))
-        top, kid = runs["opencode:A:top"], runs["opencode:A:kid"]
+        top, kid = runs["opencode:local:top"], runs["opencode:local:kid"]
         assert (top["task_excerpt"], top["report_excerpt"]) == ("Please audit the repo", "final answer")
+        # Native parent is preserved even when title has a "name | title" prefix.
         assert kid["parent_id"] == top["id"]
-        assert kid["task_excerpt"] == "Goal: inventory videos second line"
+        assert kid["kind"] == "subagent"
+        assert kid["task_excerpt"] == "Goal: inventory files second line"
         assert kid["report_excerpt"] == "kid done"
     # A later reply replaces the report; the task is kept from the first prompt.
     db = sqlite3.connect(config.opencode_db)
@@ -185,7 +188,7 @@ def test_opencode_task_and_report(config):
     db.execute("UPDATE session SET time_updated = ? WHERE id = 'top'", (now + 10,))
     db.commit()
     db.close()
-    top = by_id(collect_snapshot(config))["opencode:A:top"]
+    top = by_id(collect_snapshot(config))["opencode:local:top"]
     assert (top["task_excerpt"], top["report_excerpt"]) == ("Please audit the repo", "later answer")
 
 
@@ -212,6 +215,6 @@ def test_codex_task_from_item_completed_and_companion_job(config):
         "request": {"prompt": "<task>\nCut RAM use.\n\nContext: lots.\n</task>", "model": "x"}})
 
     runs = by_id(collect_snapshot(config))
-    assert runs[f"codex:A:{direct}"]["task_excerpt"].startswith("<task> rollout prompt")
-    assert len(runs[f"codex:A:{direct}"]["task_excerpt"]) == 2000
-    assert runs[f"codex:A:{launched}"]["task_excerpt"] == "Cut RAM use. Context: lots."
+    assert runs[f"codex:local:{direct}"]["task_excerpt"].startswith("<task> rollout prompt")
+    assert len(runs[f"codex:local:{direct}"]["task_excerpt"]) == 2000
+    assert runs[f"codex:local:{launched}"]["task_excerpt"] == "Cut RAM use. Context: lots."

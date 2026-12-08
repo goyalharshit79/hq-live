@@ -26,10 +26,13 @@ def _read(path):
 
 def read_sessions(ctx):
     """Return ({local_id: meta}, {child_local_id: report from the parent's sideSessionNotes})."""
+    if not ctx.config.source_enabled("claude_desktop"):
+        return {}, {}
     sessions = {}
     notes = {}
     pattern = "*/claude-code-sessions/*/*/local_*.json"
-    for path, _ in ctx.files(ctx.config.claude_desktop_data.glob(pattern)):
+    desktop_root = ctx.config.resolved_path("claude_desktop")
+    for path, _ in ctx.files(desktop_root.glob(pattern)):
         try:
             meta = ctx.state.cached(path, _read, None, mtime_only=True)
         except (OSError, ValueError, TypeError, AttributeError) as exc:

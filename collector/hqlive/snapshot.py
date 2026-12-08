@@ -20,5 +20,5 @@ def build(machine, now, runs, totals, limits, heartbeat):
     }
 
 
-def write(data, machine, snapshot):
-    atomic_json(data / f"agents-{machine}.json", snapshot)
+def write(data, snapshot):
+    atomic_json(data / "agents.json", snapshot)

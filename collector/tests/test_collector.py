@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from hqlive import pull, snapshot
+from hqlive import snapshot
 from hqlive.cli import collect, main
 from hqlive.config import Config
 from hqlive.models import tokens
@@ -43,22 +43,16 @@ def stamp(rows, when, key="timestamp"):
 
 @pytest.fixture
 def config(tmp_path):
-    project_file = tmp_path / "projects.json"
-    write_json(project_file, {"projects": [
-        {"name": "Demo", "path": r"E:\Demo"},
-        {"name": "HQ", "path": r"e:\demo\core"},
-    ]})
-    return Config(tmp_path / "data", hub_projects_json=project_file,
+    return Config(tmp_path / "data",
                   claude_home=tmp_path / "claude", codex_home=tmp_path / "codex",
-                  opencode_db=tmp_path / "opencode.db", jobs_dir=tmp_path / "jobs",
-                  orchestrator_home=tmp_path / "orchestrator",
+                  opencode_db=tmp_path / "opencode.db",
                   claude_desktop_data=tmp_path / "desktop")
 
 
 def collect_snapshot(config):
     heartbeat, _ = collect(config)
     assert heartbeat["errors"] == []
-    return json.loads((config.data / "agents-A.json").read_bytes())
+    return json.loads((config.data / "agents.json").read_bytes())
 
 
 def by_id(data):
@@ -72,7 +66,7 @@ def claude_paths(config, human):
     notice = records("claude.jsonl")[-1]["attachment"]["prompt"]
     agent = notice.split("<task-id>")[1].split("</task-id>")[0]
     child = directory / session / "subagents" / f"agent-{agent}.jsonl"
-    parent_id = f"claude:A:{session}"
+    parent_id = f"claude:local:{session}"
     return parent, child, parent_id, f"{parent_id}/agent-{agent}"
 
 
@@ -101,7 +95,7 @@ def test_claude_link_dedupe_and_notification(config, status, expected):
         amounts["input_tokens"], amounts["output_tokens"], amounts["cache_read_input_tokens"],
         amounts["cache_creation_input_tokens"],
         amounts.get("output_tokens_details", {}).get("thinking_tokens", 0))
-    assert main_run["project"] == "HQ"
+    assert main_run["project"] == "sample-app"
     assert main_run["title"] == "a" * 80
     assert main_run["task_excerpt"] == "a" * 600
     assert main_run["tool_calls"] == 1
@@ -212,7 +206,7 @@ def test_claude_refreshes_legacy_activity_checkpoint(config):
     jsonl(parent, [human, {"type": "system", "timestamp": now.isoformat()}])
     collect_snapshot(config)
 
-    state_path = config.data / "state" / "runs-A.json"
+    state_path = config.data / "state" / "runs-local.json"
     state = json.loads(state_path.read_bytes())
     state["offsets"][str(parent)].pop("parser_version")
     state["runs"][str(parent)]["updated"] = iso_local(now.isoformat())
@@ -272,7 +266,7 @@ def test_codex_companion_parent(config, monkeypatch):
     for attempt in range(2):
         runs = by_id(collect_snapshot(config))
         for thread, (_, owner) in expected.items():
-            run_id = f"codex:A:{thread}"
+            run_id = f"codex:local:{thread}"
             run = runs[run_id]
             assert (run["parent_id"], run["kind"]) == (owner, "subagent")
             assert run["started_at"] == iso_local(now.isoformat())
@@ -305,7 +299,7 @@ def test_direct_tool_launch(config, command, tool, delay, linked):
             moment = int(started.timestamp() * 1000)
             db.execute("INSERT INTO session VALUES (?, ?, ?)", ("direct", moment, moment))
     runs = by_id(collect_snapshot(config))
-    run_id = f"{tool}:A:direct"
+    run_id = f"{tool}:local:direct"
     assert (runs[run_id]["parent_id"], runs[run_id]["kind"]) == (
         (parent_id, "subagent") if linked else (None, "session"))
     assert (run_id in runs[parent_id]["children"]) == linked
@@ -314,7 +308,7 @@ def test_direct_tool_launch(config, command, tool, delay, linked):
 def test_codex_cumulative_turns_and_excerpts(config, monkeypatch):
     meta, context, started, human, count, complete, aborted, call = records("codex.jsonl")
     thread = meta["payload"]["id"]
-    rid = f"codex:A:{thread}"
+    rid = f"codex:local:{thread}"
     rollout = config.codex_home / "sessions" / "2026" / "01" / "02" / f"rollout-2000-{thread}.jsonl"
     now = local_time()
     prior = now - timedelta(days=1)
@@ -339,6 +333,8 @@ def test_codex_cumulative_turns_and_excerpts(config, monkeypatch):
     assert run["tool_calls"] == 1
     assert run["tokens"] == tokens(140, 80, 40, 7, 25)
     assert current["limits"]["codex"]["primary"]["used_pct"] == 12
+    assert current["limits"]["codex"]["source"] == "session log"
+    assert current["limits"]["codex"]["machine"] == "local"
     with sqlite3.connect(config.data / "usage.sqlite") as db:
         assert db.execute(
             "SELECT day,input,output,cache_read,cache_write,reasoning,total FROM usage_daily ORDER BY day"
@@ -360,7 +356,7 @@ def test_codex_cumulative_turns_and_excerpts(config, monkeypatch):
 def test_codex_strips_companion_prefix_from_index_and_first_message_titles(config):
     meta, _, _, human, *_ = records("codex.jsonl")
     thread = meta["payload"]["id"]
-    rid = f"codex:A:{thread}"
+    rid = f"codex:local:{thread}"
     rollout = config.codex_home / "sessions" / "2026" / "01" / "02" / f"rollout-2000-{thread}.jsonl"
     index = config.codex_home / "session_index.jsonl"
     message = "  \tCodex Companion Task:  " + "m" * 90 + " \n"
@@ -378,7 +374,7 @@ def test_codex_strips_companion_prefix_from_index_and_first_message_titles(confi
     assert by_id(collect_snapshot(config))[rid]["title"] == "i" * 120
 
     # An unchanged index from a previous collector version still gets reparsed.
-    state_path = config.data / "state" / "runs-A.json"
+    state_path = config.data / "state" / "runs-local.json"
     state = json.loads(state_path.read_bytes())
     state["offsets"][str(index)].pop("parser_version")
     state["runs"][str(index)]["names"][thread] = ("Codex Companion Task: " + "i" * 125)[:120]
@@ -390,29 +386,30 @@ def test_codex_strips_companion_prefix_from_index_and_first_message_titles(confi
 
 
 def test_snapshot_atomic_replacement(config, monkeypatch):
-    target = config.data / "agents-A.json"
-    snapshot.write(config.data, "A", {"schema": 1, "old": True})
+    target = config.data / "agents.json"
+    snapshot.write(config.data, {"schema": 1, "old": True})
     expected = {"schema": 1, "new": True}
     replace = os.replace
 
     def observe(source, destination):
-        assert source.parent == target.parent and source.match("agents-A.json.*.tmp")
+        assert source.parent == target.parent and source.match("agents.json.*.tmp")
         assert destination == target
         assert json.loads(target.read_bytes()) == {"schema": 1, "old": True}
         assert json.loads(source.read_bytes()) == expected
         replace(source, destination)
 
     monkeypatch.setattr(os, "replace", observe)
-    snapshot.write(config.data, "A", expected)
+    snapshot.write(config.data, expected)
     assert json.loads(target.read_bytes()) == expected
-    assert not list(target.parent.glob("agents-A.json.*.tmp"))
+    assert not list(target.parent.glob("agents.json.*.tmp"))
 
 
 def test_projects_prices_and_limits(config):
-    projects = Projects(config.hub_projects_json)
-    assert projects.match(r"E:\DEMO\Core\collector") == "HQ"
-    assert projects.match(r"E:\demo\core-old") == "Demo"
+    projects = Projects()
+    assert projects.match(r"C:\Workspace\sample-app\collector") == "collector"
+    assert projects.match(r"C:\Workspace\sample-app\\") == "sample-app"
     assert projects.match(r"C:\Claude-Data\demo\scratch-workspaces\demo") == "scratch"
+    assert projects.match("") == ""
     path = config.data / "prices.json"
     write_json(path, {"models": [{"match": "claude-*", "input": 2, "output": 5,
                                   "cache_read": 1, "cache_write_5m": 3, "cache_write_1h": 4},
@@ -436,16 +433,13 @@ def test_projects_prices_and_limits(config):
     assert result["seven_day"]["used_pct"] == 15
 
 
-def test_doctor_reports_last_heartbeat(config, capsys, monkeypatch):
-    def offline(*args, **kwargs):
-        raise FileNotFoundError
-
-    monkeypatch.setattr(pull.subprocess, "run", offline)
+def test_doctor_reports_last_heartbeat(config, capsys):
     write_json(config.data / "config.json", {
         "claude_home": str(config.claude_home), "codex_home": str(config.codex_home),
+        "opencode_db": str(config.opencode_db),
         "claude_desktop_data": str(config.claude_desktop_data),
     })
-    assert main(["run", "--once", "--machine", "A", "--data", str(config.data)]) == 0
+    assert main(["run", "--once", "--data", str(config.data)]) == 0
     assert main(["doctor", "--data", str(config.data)]) == 0
     out = capsys.readouterr().out
     assert "Last heartbeat: {" in out
@@ -461,7 +455,7 @@ def test_ignored_and_malformed_claude_records(config):
     jsonl(parent, [], trailing=b'{"type":"assistant","broken":}\n')
     heartbeat, _ = collect(config)
     assert heartbeat["parse_errors"]["claude"] == 1
-    current = json.loads((config.data / "agents-A.json").read_bytes())
+    current = json.loads((config.data / "agents.json").read_bytes())
     assert by_id(current)[run_id]["tool_calls"] == 1
 
 
@@ -474,6 +468,6 @@ def test_source_failure_is_logged_without_message(config, monkeypatch):
     assert heartbeat["sources"]["claude"] == "error: ValueError"
     assert heartbeat["sources"]["codex"] == "absent"
     assert heartbeat["errors"] == ["claude: ValueError"]
-    log = (config.data / "logs" / "collector-A.log").read_text(encoding="utf-8")
+    log = (config.data / "logs" / "collector-local.log").read_text(encoding="utf-8")
     assert "Traceback (most recent call last):" in log
     assert "Synthetic private payload" not in log

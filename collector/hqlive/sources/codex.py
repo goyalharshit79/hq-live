@@ -1,3 +1,4 @@
+import os
 import re
 from logging import getLogger
 
@@ -148,7 +149,9 @@ def _companion_job(path):
 
 
 def _companion_jobs(ctx):
-    root = ctx.config.claude_home / "plugins" / "data" / "codex-openai-codex" / "state"
+    if not ctx.config.source_enabled("claude"):
+        return {}
+    root = ctx.config.resolved_path("claude") / "plugins" / "data" / "codex-openai-codex" / "state"
     launches = {}
     for path in root.glob("*/jobs/task-*.json"):
         try:
@@ -165,9 +168,14 @@ def _companion_jobs(ctx):
 
 
 def collect(ctx):
-    home = ctx.config.codex_home
+    if not ctx.config.source_enabled("codex"):
+        return SourceResult(status="disabled")
+    home = ctx.config.resolved_path("codex")
     root = home / "sessions"
-    if not root.exists():
+    try:
+        with os.scandir(root):
+            pass
+    except FileNotFoundError:
         return SourceResult()
     result = SourceResult(status="ok", extra={"skipped_zst": 0, "damaged_zst": 0, "parse_errors": 0})
     zstd_errors = (EOFError, getattr(zstd, "ZstdError", EOFError))

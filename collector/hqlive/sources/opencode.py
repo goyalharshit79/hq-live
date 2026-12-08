@@ -12,7 +12,6 @@ from ..source import SourceResult, make_run
 from ..state import sqlite_marks
 from ..util import REPORT_CAP, TASK_CAP, excerpt, iso_local, local_time
 
-_JOB = re.compile(r"^([A-Za-z0-9_-]{1,64}) \| ")
 _OVERLAP_MS = 15 * 60 * 1000
 _RECENT_ROWIDS = 4096
 _CACHE_VERSION = 2  # Sessions carry task/report excerpts.
@@ -234,11 +233,6 @@ def _emit(ctx, path, stat, result, state, cutoff):
         title = session["title"] or ""
         parent = session["parent_id"]
         parent_id = f"opencode:{machine}:{parent}" if parent else None
-        job = _JOB.match(title)
-        if job:
-            name = job[1]
-            tool = "orchestrator" if name.startswith("orch-") else "job"
-            parent_id = f"{tool}:{machine}:{name}"
         agg = {"tool": "opencode", "cwd": session["directory"] or "", "entrypoint": "opencode",
                "model": latest.get("model") or model, "effort": (model_data or {}).get("variant"),
                "started": iso_local(session["time_created"]), "updated": iso_local(session["time_updated"]),
@@ -276,7 +270,6 @@ def _emit(ctx, path, stat, result, state, cutoff):
 
 @dataclass
 class _Output:
-    projects: list
     cutoff_day: int
     oldest_session: int
     running_window: int
@@ -294,7 +287,9 @@ class _Output:
 
 
 def collect(ctx):
-    path = ctx.config.opencode_db
+    if not ctx.config.source_enabled("opencode"):
+        return SourceResult(status="disabled")
+    path = ctx.config.resolved_path("opencode")
     try:
         stat = path.stat()
     except FileNotFoundError:
@@ -312,7 +307,7 @@ def collect(ctx):
     current = prior if same_file else {}
     unchanged = current.get("marks") == marks and current.get("version") == _CACHE_VERSION
     output = ctx.state.opencode_output
-    if (unchanged and output is not None and output.projects == ctx.projects.paths
+    if (unchanged and output is not None
             and output.cutoff_day == cutoff and output.oldest_session >= session_cutoff
             and output.running_window == ctx.config.running_window_s
             and ctx.now.timestamp() * 1000 < output.next_status_change):
@@ -345,7 +340,7 @@ def collect(ctx):
         (local_time(run.updated_at).timestamp() * 1000 + ctx.config.running_window_s * 1000
          for run in result.runs if run.status == "running"), default=float("inf"))
     ctx.state.opencode_output = _Output(
-        ctx.projects.paths, cutoff,
+        cutoff,
         min((session["time_updated"] for session in retained.values()), default=float("inf")),
         ctx.config.running_window_s, next_status_change, result)
     if current is not prior:

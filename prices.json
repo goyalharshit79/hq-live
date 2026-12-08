@@ -1,6 +1,6 @@
 {
   "_note": "Estimates only. USD per 1M tokens. First matching pattern wins, so keep specific ids above wildcards. Edit freely.",
-  "_sources": "Claude: claude-api skill (2026-11-03); values marked derived in _derived. OpenAI: developers.openai.com/api/docs/pricing (<=272K context, standard). Gemini: aistudio.google.com/docs/pricing (standard; argon/carbon double from 2026-12-01). OpenCode runs use OpenCode's own reported cost instead.",
+  "_sources": "Claude: Anthropic API pricing documentation (2026-11-03); values marked derived in _derived. OpenAI: developers.openai.com/api/docs/pricing (<=272K context, standard). Gemini: aistudio.google.com/docs/pricing (standard; argon/carbon double from 2026-12-01). OpenCode runs use OpenCode's own reported cost instead.",
   "_derived": "sonnet-5-5 and haiku-5-5 cache writes (1.25x / 2x input) and haiku-5-5 cache read (0.1x input); older Claude cache rates.",
   "models": [
     {"match": "claude-opus-5-5*",   "input": 4.00, "output": 20.00, "cache_read": 0.20, "cache_write_5m": 5.00,  "cache_write_1h": 8.00},

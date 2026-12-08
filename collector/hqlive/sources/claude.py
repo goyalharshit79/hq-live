@@ -1,3 +1,4 @@
+import os
 import re
 
 from ..models import tokens
@@ -186,7 +187,8 @@ def _live_fields(path):
 
 def _live(ctx):
     sessions = {}
-    for path, _ in ctx.files((ctx.config.claude_home / "sessions").glob("*.json")):
+    claude_home = ctx.config.resolved_path("claude")
+    for path, _ in ctx.files((claude_home / "sessions").glob("*.json")):
         if not path.stem.isdecimal() or not pid_alive(int(path.stem)):
             continue
         try:
@@ -228,8 +230,13 @@ def _status(ctx, stat, agg, live, notice):
 
 
 def collect(ctx):
-    root = ctx.config.claude_home / "projects"
-    if not root.exists():
+    if not ctx.config.source_enabled("claude"):
+        return SourceResult(status="disabled")
+    root = ctx.config.resolved_path("claude") / "projects"
+    try:
+        with os.scandir(root):
+            pass
+    except FileNotFoundError:
         return SourceResult()
     result = SourceResult(status="ok")
     live = _live(ctx)
@@ -257,7 +264,8 @@ def collect(ctx):
             by_path[path] = _run(ctx, result, path, stat, agg, live, by_path, follow_ups)
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             ctx.errors.append(f"claude file: {type(exc).__name__}")
-    _link_desktop(ctx, result, spawned, follow_ups)
+    if ctx.config.source_enabled("claude_desktop"):
+        _link_desktop(ctx, result, spawned, follow_ups)
     for run in result.runs:
         run.children.sort()
     return result

@@ -35,6 +35,21 @@ class State:
         directory = config.data / "state"
         self.path = directory / f"runs-{config.machine}.json"
         self.offsets_path = directory / "offsets.json"
+        self._disk_signature = None
+        self.opencode_output = None
+        self.codex_archive_errors = {}
+        self.store_cache = None
+        self.pass_count = 0
+        self.dirty = False
+        self._load_disk()
+
+    def _file_signature(self):
+        try:
+            return signature(self.path.stat())
+        except FileNotFoundError:
+            return None
+
+    def _load_disk(self):
         saved = read_json(self.path, {})
         self.runs = saved.get("runs", {})
         # Commit checkpoints with aggregates so a crash between the two
@@ -42,17 +57,22 @@ class State:
         self.offsets = saved.get("offsets", {})
         self.metadata = saved.get("metadata", {})
         self.opencode = saved.get("opencode", {})
-        self.opencode_output = None
-        self.codex_archive_errors = {}
-        self.store_cache = None
-        self.pass_count = 0
+        self._disk_signature = self._file_signature()
         self.dirty = False
+
+    def refresh_if_changed(self):
+        current = self._file_signature()
+        if current != self._disk_signature:
+            self._load_disk()
+            self.opencode_output = None
+            self.store_cache = None
 
     def save(self):
         if self.dirty or not self.offsets_path.exists():
             atomic_json(self.offsets_path, self.offsets)
             atomic_json(self.path, {"runs": self.runs, "offsets": self.offsets,
                                     "metadata": self.metadata, "opencode": self.opencode})
+            self._disk_signature = self._file_signature()
             self.dirty = False
 
     def cached(self, path, reader, absent=None, *, owner=None, max_age=False, mtime_only=False,
@@ -121,7 +141,7 @@ class State:
         self.dirty = True
         return aggregate
 
-    def prune(self, cutoff_ns, *, jobs_dir=None):
+    def prune(self, cutoff_ns):
         old = [key for key, mark in self.offsets.items()
                if mark["mtime"] < cutoff_ns and self.runs[key]["tool"] != "codex-index"]
         for key in old:
@@ -140,8 +160,6 @@ class State:
                        and entry["signature"]["mtime"] < cutoff_ns)
             if expired or (owner is not None and owner not in self.offsets):
                 old_metadata.append(key)
-                continue
-            if path.name == "meta.json" and path.parent.parent == jobs_dir:
                 continue
             try:
                 if not path.is_file():

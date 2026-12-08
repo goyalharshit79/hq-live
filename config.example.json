@@ -1,20 +1,12 @@
 {
-  "machine": "A",
   "collect_interval_s": 15,
-  "pull_interval_s": 30,
   "running_window_s": 90,
   "waiting_max_idle_s": 7200,
   "history_days": 14,
-  "b_host": "worker",
-  "b_remote_snapshot": "D:/HQ/live/agents-B.json",
-  "hub_projects_json": "E:\\HQ\\projects.json",
-  "recall_ledger_summary_json": "E:\\HQ\\recall-ledger-summary.json",
-  "recall_ledger_csv": "E:\\HQ\\recall-ledger.csv",
-  "recall_ledger_html": "E:\\HQ\\recall-ledger.html",
-  "claude_home": "%USERPROFILE%\\.claude",
-  "codex_home": "%USERPROFILE%\\.codex",
-  "opencode_db": "%USERPROFILE%\\.local\\share\\opencode\\opencode.db",
-  "jobs_dir": "%USERPROFILE%\\worker-jobs",
-  "orchestrator_home": "%USERPROFILE%\\.agent-orchestrator",
-  "claude_desktop_data": "%LOCALAPPDATA%\\Claude-Data"
+  "sources": {
+    "claude": true,
+    "claude_desktop": true,
+    "codex": true,
+    "opencode": true
+  }
 }
