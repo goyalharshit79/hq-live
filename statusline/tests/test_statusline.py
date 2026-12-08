@@ -1,17 +1,17 @@
-
 import io
 import json
 import sys
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
 from statusline import statusline
 
 
-def invoke(monkeypatch, path, payload):
+def invoke(monkeypatch, path, payload, argv=None):
     monkeypatch.setattr(sys, "stdin", io.StringIO(payload))
-    statusline.main(path)
+    statusline.main(path, argv=argv)
 
 
 def test_rate_limits_uses_both_reset_formats(tmp_path, monkeypatch, capsys):
@@ -74,3 +74,28 @@ def test_write_error_prints_model_and_leaves_file(tmp_path, monkeypatch, capsys)
     assert capsys.readouterr().out == "Sonnet\n"
     assert path.read_text() == "{}"
     assert not list(tmp_path.glob("limits-*.tmp"))
+
+
+def test_custom_data_dir_with_spaces_never_writes_into_checkout(tmp_path, monkeypatch, capsys):
+    checkout_limits = Path(statusline.__file__).resolve().parents[1] / "limits.json"
+    existed_before = checkout_limits.exists()
+    data_dir = tmp_path / "HQ Live Smoke" / "data folder"
+    payload = json.dumps({
+        "model": {"display_name": "Opus"},
+        "rate_limits": {"five_hour": {"used_percentage": 27}},
+    })
+
+    invoke(monkeypatch, None, payload, argv=["--data", str(data_dir)])
+    assert capsys.readouterr().out == "Opus \u00b7 5h 27%\n"
+    target = data_dir / "limits.json"
+    assert target.is_file()
+    saved = json.loads(target.read_bytes())
+    assert saved["five_hour"]["used_percentage"] == 27
+    assert checkout_limits.exists() == existed_before
+
+    # Explicit --output with spaces also works.
+    custom_out = tmp_path / "custom output dir" / "my limits.json"
+    invoke(monkeypatch, None, payload, argv=["--output", str(custom_out)])
+    assert capsys.readouterr().out == "Opus \u00b7 5h 27%\n"
+    assert custom_out.is_file()
+    assert checkout_limits.exists() == existed_before

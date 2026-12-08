@@ -1,4 +1,4 @@
-
+import argparse
 import json
 import math
 import os
@@ -8,8 +8,13 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-LIMITS = Path(__file__).resolve().parents[1] / "limits.json"
 WINDOWS = (("five_hour", "5h"), ("seven_day", "wk"))
+
+
+def default_limits_path() -> Path:
+    local = os.environ.get("LOCALAPPDATA")
+    base = Path(local) if local else (Path.home() / "AppData" / "Local")
+    return base / "HQLivePublic" / "data" / "limits.json"
 
 
 def _object(value):
@@ -31,8 +36,9 @@ def _reset(value):
 
 
 @contextmanager
-def _writer(path):
+def _writer(path: Path):
     # Competing statuslines can skip publication instead of waiting on a lock.
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_name(path.name + ".lock.tmp").open("a+b") as lock:
         if os.name == "nt":
             import msvcrt
@@ -41,17 +47,28 @@ def _writer(path):
         else:
             import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                try:
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            else:
+                fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-def _read(path):
+def _read(path: Path):
     try:
         return _object(json.loads(path.read_text(encoding="utf-8-sig")))
     except (FileNotFoundError, ValueError):
         return {}
 
 
-def _write(path, data):
+def _write(path: Path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
@@ -64,7 +81,7 @@ def _write(path, data):
             temporary.unlink(missing_ok=True)
 
 
-def _windows(path, updates):
+def _windows(path: Path, updates):
     saved = _read(path)
     stamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
     windows = {}
@@ -79,11 +96,25 @@ def _windows(path, updates):
     return windows
 
 
-def main(path=None):
+def _resolve_target(path=None, argv=None) -> Path:
+    if path is not None:
+        return Path(path)
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--data", type=Path)
+    parser.add_argument("--output", type=Path)
+    args, _ = parser.parse_known_args(argv)
+    if args.output is not None:
+        return args.output
+    if args.data is not None:
+        return args.data / "limits.json"
+    return default_limits_path()
+
+
+def main(path=None, argv=None):
     model = ""
     line = ""
-    path = LIMITS if path is None else path
     try:
+        target = _resolve_target(path, argv)
         payload = _object(json.load(sys.stdin))
         model = _object(payload.get("model")).get("display_name")
         model = " ".join(model.split()) if isinstance(model, str) else ""
@@ -101,10 +132,10 @@ def main(path=None):
                 pass
             updates[name] = sample
         if updates:
-            with _writer(path):
-                windows = _windows(path, updates)
+            with _writer(target):
+                windows = _windows(target, updates)
         else:
-            windows = _windows(path, updates)
+            windows = _windows(target, updates)
         parts = [model] if model else []
         for name, label in WINDOWS:
             window = windows.get(name, {})
