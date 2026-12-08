@@ -4,13 +4,22 @@ agents-*.json
 limits.json
 usage.sqlite*
 config.json
+install.json
 state/
 logs/
 pulled/
 *.tmp
 
-# build output
+# local agent overrides
+.claude/settings.local.json
+.claude/*.local.*
+CLAUDE.local.md
+AGENTS.local.md
+
+# build, release staging, and test output
 dist/
+release-staging/
+TestResults/
 app/**/bin/
 app/**/obj/
 app/**/.vs/
