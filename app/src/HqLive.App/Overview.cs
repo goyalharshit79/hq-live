@@ -128,29 +128,28 @@ internal sealed partial class MainWindow
 
     private UIElement MachineStrip()
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
-        foreach (string id in new[] { "A", "B" })
+        var state = model.Snapshot?.Machines.GetValueOrDefault("local");
+        var beat = model.Snapshot?.Heartbeats.GetValueOrDefault("local");
+        bool stale = state?.Stale == true || state?.CollectorOk == false ||
+            (beat?.LastPass is { } last && model.Now - last > TimeSpan.FromSeconds(60));
+        string label = state?.Online switch
         {
-            var state = model.Snapshot?.Machines.GetValueOrDefault(id);
-            string label = state?.Online switch
-            {
-                true => state.Stale || state.CollectorOk == false ? $"{id} · collector stale" : $"{id} online",
-                false => state.OfflineSince is { } since ? $"{id} offline since {Formatters.Clock(since)}" : $"{id} offline",
-                _ => $"{id} unknown"
-            };
-            var group = Name(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 }, label);
-            ToolTipService.SetToolTip(group, label);
-            group.Children.Add(Secondary(id));
-            group.Children.Add(new StatusDot { Background = StatusBrush(state?.Online switch
-            {
-                true => state.Stale || state.CollectorOk == false ? "waiting" : "running",
-                false => "failed",
-                _ => "done"
-            }) });
-            if (state?.Online == false) group.Children.Add(Secondary(label[2..]));
-            row.Children.Add(group);
-        }
-        return row;
+            true => stale ? "This device · collector stale" : "This device · collector active",
+            false => "This device · collector offline",
+            _ => beat?.LastPass is not null
+                ? stale ? "This device · collector stale" : "This device · collector active"
+                : "This device · status unknown"
+        };
+        var group = Name(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 }, label);
+        ToolTipService.SetToolTip(group, label);
+        group.Children.Add(Secondary("This device"));
+        group.Children.Add(new StatusDot { Background = StatusBrush(state?.Online switch
+        {
+            true => stale ? "waiting" : "running",
+            false => "failed",
+            _ => beat?.LastPass is not null ? (stale ? "waiting" : "running") : "done"
+        }) });
+        return group;
     }
 
     private static string WindowName(LimitWindow? window, string fallback) => window?.WindowMinutes switch
@@ -168,7 +167,7 @@ internal sealed partial class MainWindow
         {
             "desktop" => "Claude Desktop",
             "statusline" => "Claude Code",
-            "account" => "Codex account",
+            "session log" => "Codex session log",
             _ => source
         };
         var header = Columns(Star, GridLength.Auto, 8);
@@ -191,7 +190,7 @@ internal sealed partial class MainWindow
             var now = model.Now;
             var remaining = window?.RemainingAt(now);
             bool expired = window?.ResetsAt <= now;
-            bool stale = stamp is null || now - stamp.Value > TimeSpan.FromMinutes(source == "Codex account" ? 2 : 5);
+            bool stale = stamp is null || now - stamp.Value > TimeSpan.FromMinutes(5);
             value.Text = remaining is null
                 ? expired ? "Awaiting reset data" : "Unavailable"
                 : $"{Formatters.Percent(remaining)} left{(stale ? " · last reported" : "")}";
@@ -244,7 +243,6 @@ internal sealed partial class MainWindow
     private static DataTemplate RunTemplate => (DataTemplate)Application.Current.Resources["RunRowTemplate"];
     private static string ToolName(string tool) => tool switch
     {
-        "claude" => "Claude", "codex" => "Codex", "opencode" => "OpenCode",
-        "job" => "Jobs", "orchestrator" => "Orchestrator", _ => tool
+        "claude" => "Claude", "codex" => "Codex", "opencode" => "OpenCode", _ => tool
     };
 }

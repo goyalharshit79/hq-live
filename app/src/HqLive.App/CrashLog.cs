@@ -23,14 +23,14 @@ internal static class CrashLog
             if (!Path.IsPathFullyQualified(localAppData)) localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
             if (localAppData is null || !Path.IsPathFullyQualified(localAppData))
                 throw new IOException("The LocalAppData folder is unavailable.");
-            string folder = Path.Combine(localAppData, "HQLive", "logs");
+            string folder = Path.Combine(localAppData, "HQLivePublic", "logs");
             string path = Path.Combine(folder, "app.log");
             Directory.CreateDirectory(folder);
             Mutex? mutex = null;
             bool locked = false;
             try
             {
-                mutex = new Mutex(false, @"Local\HQLive.CrashLog");
+                mutex = new Mutex(false, @"Local\HQLivePublic.CrashLog");
                 locked = mutex.WaitOne(TimeSpan.FromMilliseconds(250));
             }
             catch (AbandonedMutexException) { locked = true; }

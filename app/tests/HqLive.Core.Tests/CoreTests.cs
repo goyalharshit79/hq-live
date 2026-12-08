@@ -20,15 +20,20 @@ public sealed class CoreTests
     }
 
     [Fact]
-    public async Task SnapshotPrefersMergeAndFallsBackToMachineA()
+    public async Task SnapshotReadsCanonicalLocalSnapshotOnly()
     {
         using var folder = new TemporaryFolder();
         var reader = new SnapshotReader();
         Assert.Null(await reader.ReadAsync(folder.Path));
+
+        // Legacy machine-suffixed snapshots are ignored in the public edition.
         File.Copy(Path.Combine(Fixtures, "sample-agents.json"), folder.File("agents-A.json"));
+        Assert.Null(await reader.ReadAsync(folder.Path));
+
+        File.Copy(Path.Combine(Fixtures, "sample-agents.json"), folder.File("agents.json"));
         var local = Assert.IsType<Snapshot>(await reader.ReadAsync(folder.Path));
         Assert.Equal(1, local.Schema);
-        Assert.True(local.Machines["B"].Online);
+        Assert.True(local.Machines["local"].Online);
         var parent = Assert.Single(local.Running.Where(run => run.Children.Count == 2));
         foreach (string id in parent.Children)
         {
@@ -41,30 +46,25 @@ public sealed class CoreTests
         Assert.Equal(10080, local.Limits?.Codex?.Secondary?.WindowMinutes);
         Assert.Equal(18_000, local.Totals?.Today?.ByProject.First().Total);
         Assert.Equal(24_400, local.Totals?.Last7d?.ByProject.First().Total);
-        File.Copy(Path.Combine(Fixtures, "sample-agents-b-offline.json"), folder.File("agents.json"));
-        var merged = Assert.IsType<Snapshot>(await reader.ReadAsync(folder.Path));
-        Assert.False(merged.Machines["B"].Online);
-        Assert.True(merged.Machines["B"].Stale);
-        Assert.Contains(merged.Running, run => run.Machine == "B");
     }
 
     [Fact]
     public void SnapshotToleratesMissingAndUnknownFields()
     {
         const string payload = """
-            {"schema":1,"unknown_future_field":true,"machines":{"A":{"online":true}},
-             "running":[{"id":"job:A:sample","duration_s":4}],"heartbeats":{"A":{"pass_ms":38.25}},"limits":{"claude":{}}}
+            {"schema":1,"unknown_future_field":true,"machines":{"local":{"online":true}},
+             "running":[{"id":"claude:local:sample","duration_s":4}],"heartbeats":{"local":{"pass_ms":38.25}},"limits":{"claude":{}}}
             """;
         var snapshot = Assert.IsType<Snapshot>(JsonSerializer.Deserialize<Snapshot>(payload, LiveJson.Options));
         var run = Assert.Single(snapshot.Running);
-        Assert.Equal("job:A:sample", run.Id);
+        Assert.Equal("claude:local:sample", run.Id);
         Assert.Equal(4, run.DurationSeconds);
         Assert.Null(run.Effort);
         Assert.Empty(run.Models);
         Assert.Empty(run.Children);
         Assert.Empty(snapshot.RecentFinished);
-        Assert.Empty(snapshot.Heartbeats["A"].Errors);
-        Assert.Equal(38.25, snapshot.Heartbeats["A"].PassMs);
+        Assert.Empty(snapshot.Heartbeats["local"].Errors);
+        Assert.Equal(38.25, snapshot.Heartbeats["local"].PassMs);
         Assert.Null(snapshot.Limits?.Claude?.FiveHour);
     }
 
@@ -150,6 +150,14 @@ public sealed class CoreTests
     }
 
     [Theory]
+    [InlineData("local", "This device")]
+    [InlineData("LOCAL", "This device")]
+    [InlineData(null, "This device")]
+    [InlineData("", "This device")]
+    public void MachineLabelMapsLocalToThisDevice(string? machine, string expected) =>
+        Assert.Equal(expected, Formatters.MachineLabel(machine));
+
+    [Theory]
     [InlineData("Codex Companion Task: Fix overview", "Fix overview")]
     [InlineData("  codex companion task:   Fix overview  ", "Fix overview")]
     [InlineData("See Codex Companion Task: overview", "See Codex Companion Task: overview")]
@@ -162,38 +170,17 @@ public sealed class CoreTests
         Assert.Equal(title, run.Title);
     }
 
-    [Theory]
-    [InlineData(null, false)]
-    [InlineData("", false)]
-    [InlineData("  ", false)]
-    [InlineData("None.", false)]
-    [InlineData(" none ", false)]
-    [InlineData("None. Confirm with the team.", true)]
-    [InlineData("Check route signage", true)]
-    public void HubTextFiltersEmptyAndPlaceholderDueEntries(string? text, bool expected) =>
-        Assert.Equal(expected, Formatters.HasHubText(text));
-
-    [Theory]
-    [InlineData("2026-11-25T14:20:45Z", "25 Nov, 19:50")]
-    [InlineData("2026-11-25T19:50:45+05:30", "25 Nov, 19:50")]
-    [InlineData("2026-11-24T22:20:00Z", "25 Nov, 03:50")]
-    [InlineData("2026-11-25T19:50", "25 Nov, 19:50")]
-    [InlineData("2026-11-25 19:50:45", "25 Nov, 19:50")]
-    [InlineData("2026-11-25", "25 Nov")]
-    [InlineData("Tomorrow", "Tomorrow")]
-    [InlineData("None.", null)]
-    public void HubDatesConvertOffsetsAndPreserveLocalTimes(string input, string? expected)
-    {
-        var zone = TimeZoneInfo.CreateCustomTimeZone("Test local", TimeSpan.FromMinutes(330), "Test local", "Test local");
-        Assert.Equal(expected, Formatters.HubDate(input, zone));
-    }
-
     [Fact]
-    public async Task SettingsRoundTrip()
+    public async Task SettingsUsePublicDefaultsAndRoundTrip()
     {
+        var defaults = new AppSettings();
+        Assert.Contains("HQLivePublic", defaults.DataFolder);
+        Assert.EndsWith("data", defaults.DataFolder, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("HQLivePublic", new SettingsStore().Path);
+
         using var folder = new TemporaryFolder();
         var store = new SettingsStore(folder.File("settings.json"));
-        Assert.Equal(new AppSettings(), await store.LoadAsync());
+        Assert.Equal(defaults, await store.LoadAsync());
         await File.WriteAllTextAsync(store.Path, "{\"refresh_interval_seconds\":23}");
         var old = await store.LoadAsync();
         Assert.Equal(23, old.RefreshIntervalSeconds);
@@ -203,8 +190,8 @@ public sealed class CoreTests
         {
             Theme = AppTheme.Dark, ReduceTransparency = true, Refraction = false,
             RefreshIntervalSeconds = 7, StartWithWindows = true,
-            DataFolder = @"E:\Demo\worker", HubFolder = @"E:\Demo", NotifyFinished = false, NotifyFailed = false,
-            NotifyLimit60 = false, NotifyLimit85 = false, NotifyWorkerOffline = false, PauseNotifications = true,
+            DataFolder = @"C:\Workspace\hq-data", NotifyFinished = false, NotifyFailed = false,
+            NotifyLimit60 = false, NotifyLimit85 = false, PauseNotifications = true,
             PillX = -180, PillY = 175, NotifiedLimit85Reset = DateTimeOffset.UnixEpoch,
             MainWindow = new(-1600, 110, 1280, 860, true)
         };
@@ -212,37 +199,6 @@ public sealed class CoreTests
         Assert.Equal(options, await store.LoadAsync());
         Assert.Contains("\"refresh_interval_seconds\"", await File.ReadAllTextAsync(store.Path));
         Assert.Equal("settings.json", Path.GetFileName(Assert.Single(Directory.GetFiles(folder.Path))));
-    }
-
-    [Fact]
-    public async Task HubReadsRealShapesIncludingNestedStatusAndExitCode()
-    {
-        var hub = await new HubReader().ReadAsync(Fixtures);
-        Assert.Empty(hub.Errors);
-        var dashboard = Assert.IsType<DashboardData>(hub.Dashboard);
-        var projectStatus = Assert.IsType<HubProjectStatus>(Assert.Single(dashboard.Projects).Status);
-        Assert.Equal("Review the aisle map", Assert.Single(projectStatus.Next!));
-        Assert.Equal("2026-11-26", Assert.Single(projectStatus.Due!).Date);
-        Assert.Equal("Awaiting sign-off", Assert.Single(projectStatus.Blockers!));
-        Assert.Equal("Library Atlas", Assert.Single(dashboard.Due).Project);
-        var worker = Assert.IsType<WorkerHub>(dashboard.Machines?.B);
-        Assert.True(worker.Online);
-        Assert.Equal(1, Assert.Single(worker.Jobs!).ExitCode);
-        var office = Assert.IsType<OfficeData>(hub.Office);
-        Assert.Equal("LIB-10", Assert.Single(office.Jira).Key);
-        Assert.Equal("Weekly inventory", Assert.Single(office.Actions).Source);
-        Assert.Equal("Demo Supply Desk", Assert.Single(office.Mail).Sender);
-    }
-
-    [Fact]
-    public async Task HubCanReadOneFileAndMissingOptionalFields()
-    {
-        using var folder = new TemporaryFolder();
-        await File.WriteAllTextAsync(folder.File("dashboard-data.json"), """{"projects":[{"name":"Library Atlas"}],"office":{}}""");
-        var hub = await new HubReader().ReadAsync(folder.Path);
-        Assert.Empty(hub.Errors);
-        Assert.Null(Assert.Single(hub.Dashboard!.Projects).Status);
-        Assert.Empty(hub.Office!.Jira);
     }
 }
 

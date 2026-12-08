@@ -144,8 +144,7 @@ internal sealed class CanvasNodeVisual : CanvasVisual
     {
         this.parent = parent;
         this.tool = tool ?? "";
-        bool ring = this.tool == "orchestrator";
-        rimPixels = ring ? 2 : subagent ? 1 : 1.5f;
+        rimPixels = subagent ? 1 : 1.5f;
         Root = Own(C.CreateContainerVisual());
         parent.Children.InsertAtTop(Root);
         size = Own(C.CreateContainerVisual());
@@ -164,7 +163,7 @@ internal sealed class CanvasNodeVisual : CanvasVisual
         haloBrush = Own(C.CreateColorBrush());
         haloRing.StrokeBrush = haloBrush;
 
-        if (backdrop is not null && !ring)
+        if (backdrop is not null)
         {
             try
             {
@@ -183,14 +182,11 @@ internal sealed class CanvasNodeVisual : CanvasVisual
         var surface = ShapeLayer(lift);
         fill = Own(C.CreateColorBrush());
         tint = Own(C.CreateColorBrush());
-        if (!ring)
-        {
-            AddShape(surface, geometry).FillBrush = fill;
-            AddShape(surface, geometry).FillBrush = tint;
-            // Soft specular: white fading out over the top 45 % of the form, nothing else.
-            AddShape(surface, geometry).FillBrush =
-                Gradient(new(Center, top), new(Center, top + height * .45f), White(89), White(0));
-        }
+        AddShape(surface, geometry).FillBrush = fill;
+        AddShape(surface, geometry).FillBrush = tint;
+        // Soft specular: white fading out over the top 45 % of the form, nothing else.
+        AddShape(surface, geometry).FillBrush =
+            Gradient(new(Center, top), new(Center, top + height * .45f), White(89), White(0));
         var rim = Own(C.CreateLinearGradientBrush());
         rim.MappingMode = CompositionMappingMode.Absolute;
         rim.StartPoint = new(60, 50);
@@ -232,12 +228,6 @@ internal sealed class CanvasNodeVisual : CanvasVisual
                     using var path = CanvasGeometry.CreatePath(builder);
                     return (Own(C.CreatePathGeometry(new CompositionPath(path))), 50, 100);
                 }
-            case "job":
-                var capsule = Own(C.CreateRoundedRectangleGeometry());
-                capsule.Offset = new(50, 75);
-                capsule.Size = new(100, 50);
-                capsule.CornerRadius = new(25);
-                return (capsule, 75, 50);
             default:
                 var orb = Own(C.CreateEllipseGeometry());
                 orb.Center = Middle;

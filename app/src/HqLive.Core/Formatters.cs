@@ -13,26 +13,10 @@ public static class Formatters
         return string.IsNullOrWhiteSpace(title) ? id : title;
     }
 
-    public static bool HasHubText(string? text) =>
-        !string.IsNullOrWhiteSpace(text) &&
-        !text.Trim().Equals("None", StringComparison.OrdinalIgnoreCase) &&
-        !text.Trim().Equals("None.", StringComparison.OrdinalIgnoreCase);
-
-    public static string? HubDate(string? text, TimeZoneInfo localZone)
-    {
-        if (!HasHubText(text)) return null;
-        string input = text!.Trim();
-        var culture = CultureInfo.InvariantCulture;
-        if (DateOnly.TryParseExact(input, "yyyy-MM-dd", culture, DateTimeStyles.None, out var date))
-            return date.ToString("dd MMM", culture);
-        string[] localFormats = ["yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", "yyyy-MM-dd HH:mm:ss.FFFFFFF"];
-        const string displayFormat = "dd MMM, HH:mm";
-        if (DateTime.TryParseExact(input, localFormats, culture, DateTimeStyles.None, out var local))
-            return local.ToString(displayFormat, culture);
-        return DateTimeOffset.TryParse(input, culture, DateTimeStyles.AssumeUniversal, out var timestamp)
-            ? TimeZoneInfo.ConvertTime(timestamp, localZone).ToString(displayFormat, culture)
-            : input;
-    }
+    public static string MachineLabel(string? machine) =>
+        string.IsNullOrWhiteSpace(machine) || machine.Equals("local", StringComparison.OrdinalIgnoreCase)
+            ? "This device"
+            : machine;
 
     public static string Tokens(long count)
     {

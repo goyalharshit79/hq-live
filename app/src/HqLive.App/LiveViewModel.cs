@@ -5,14 +5,13 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.Data.Sqlite;
 using System.Text.Json;
-using Windows.UI;
 
 namespace HqLive.App;
 
 [Flags]
 internal enum LiveChanges
 {
-    None = 0, Snapshot = 1, Hub = 2, Prices = 4, Usage = 8, History = 16, Overview = 32, Recall = 64
+    None = 0, Snapshot = 1, Prices = 2, Usage = 4, History = 8, Overview = 16
 }
 
 internal sealed partial class LiveViewModel : ObservableObject, IDisposable
@@ -22,8 +21,6 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     private readonly DispatcherQueueTimer debounceTimer;
     private readonly DispatcherQueueTimer tickTimer;
     private readonly SnapshotReader reader = new();
-    private readonly HubReader hubReader = new();
-    private readonly RecallReader recallReader = new();
     private readonly SettingsStore store = new();
     private readonly SemaphoreSlim settingsWrites = new(1);
     private readonly DateTimeOffset startedAt = DateTimeOffset.Now;
@@ -38,13 +35,10 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     private bool pending;
     private bool disposed;
     public CanvasPrices? CanvasPrices { get; private set; }
-    public RecallPaths RecallPaths { get; private set; } = RecallPaths.FromHubFolder(@"E:\HQ");
     public List<CanvasPosition> CanvasPositionHistory { get; } = [];
 
     [ObservableProperty] public partial AppSettings Settings { get; private set; }
     [ObservableProperty] public partial Snapshot? Snapshot { get; private set; }
-    [ObservableProperty] public partial HubData? Hub { get; private set; }
-    [ObservableProperty] public partial RecallData? Recall { get; private set; }
     [ObservableProperty] public partial SnapshotTotals? HistoryTotals { get; private set; }
     [ObservableProperty] public partial string? ReadError { get; private set; }
     [ObservableProperty] public partial DateTimeOffset Now { get; private set; }
@@ -111,11 +105,6 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
         page = value;
         pageVersion++;
         frame = frame with { History = null };
-        if (page is not ("Projects" or "Today"))
-        {
-            Hub = null;
-            frame = frame with { Hub = null };
-        }
         if (page != "Canvas")
         {
             CanvasPrices = null;
@@ -125,11 +114,6 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
         {
             HistoryTotals = null;
             frame = frame with { Usage = null };
-        }
-        if (page != "Recall")
-        {
-            Recall = null;
-            frame = frame with { Recall = null };
         }
         if (started) _ = RefreshAsync();
     }
@@ -143,13 +127,8 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
             if (skipUnchanged && candidate == Settings) return;
             await store.SaveAsync(candidate, lifetime.Token);
             bool newDataFolder = candidate.DataFolder != Settings.DataFolder;
-            bool recallPathsChanged = newDataFolder || candidate.HubFolder != Settings.HubFolder ||
-                candidate.RecallLedgerSummaryJson != Settings.RecallLedgerSummaryJson ||
-                candidate.RecallLedgerCsv != Settings.RecallLedgerCsv ||
-                candidate.RecallLedgerHtml != Settings.RecallLedgerHtml;
-            bool monitoringChanged = recallPathsChanged ||
+            bool monitoringChanged = newDataFolder ||
                 candidate.RefreshIntervalSeconds != Settings.RefreshIntervalSeconds;
-            string previousHubFolder = Settings.HubFolder;
             Settings = candidate;
             if (newDataFolder)
             {
@@ -157,16 +136,6 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
                 HistoryTotals = null;
                 CanvasPrices = null;
                 frame = frame with { Snapshot = null, Usage = null, Prices = null, History = null };
-            }
-            if (candidate.HubFolder != previousHubFolder)
-            {
-                Hub = null;
-                frame = frame with { Hub = null };
-            }
-            if (recallPathsChanged)
-            {
-                Recall = null;
-                frame = frame with { Recall = null };
             }
             if (monitoringChanged)
             {
@@ -181,32 +150,15 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     {
         foreach (var watcher in watchers) watcher.Dispose();
         watchers.Clear();
-        RecallPaths = RecallPaths.Resolve(Settings);
-        var folders = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        AddFiles(Settings.DataFolder, ["agents.json", "agents-A.json", "agents-B.json", "limits.json", "prices.json", "usage.sqlite", "usage.sqlite-wal", "config.json"]);
-        AddFiles(Settings.HubFolder, ["dashboard-data.json", "office.json"]);
-        foreach (string path in new[] { RecallPaths.SummaryJson, RecallPaths.Csv, RecallPaths.Html })
-        {
-            if (Path.GetDirectoryName(path) is { Length: > 0 } dir && Path.GetFileName(path) is { Length: > 0 } file)
-                AddFiles(dir, [file]);
-        }
-        foreach (var (folder, names) in folders) Watch(folder, names.ToArray());
+        Watch(Settings.DataFolder, ["agents.json", "limits.json", "prices.json", "usage.sqlite", "usage.sqlite-wal", "config.json"]);
         refreshTimer.Stop();
         refreshTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(Settings.RefreshIntervalSeconds, 1, 3600));
         refreshTimer.Start();
-
-        void AddFiles(string folder, IEnumerable<string> names)
-        {
-            if (string.IsNullOrWhiteSpace(folder)) return;
-            if (!folders.TryGetValue(folder, out var set))
-                folders[folder] = set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string name in names) set.Add(name);
-        }
     }
 
     private void Watch(string folder, string[] names)
     {
-        if (!Directory.Exists(folder)) return;
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
         FileSystemWatcher? watcher = null;
         try
         {
@@ -249,18 +201,12 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
                 var previous = frame;
                 var next = await Task.Run(() => ReadFrameAsync(settings, requestedPage, previous, lifetime.Token), lifetime.Token);
                 if (disposed) return;
-                if (settings.DataFolder != Settings.DataFolder || settings.HubFolder != Settings.HubFolder ||
-                    settings.RecallLedgerSummaryJson != Settings.RecallLedgerSummaryJson ||
-                    settings.RecallLedgerCsv != Settings.RecallLedgerCsv ||
-                    settings.RecallLedgerHtml != Settings.RecallLedgerHtml ||
-                    requestedVersion != pageVersion) continue;
+                if (settings.DataFolder != Settings.DataFolder || requestedVersion != pageVersion) continue;
 
                 Now = DateTimeOffset.Now;
                 frame = next;
                 var changes = LiveChanges.None;
                 if (!ReferenceEquals(previous.Snapshot, next.Snapshot)) changes |= LiveChanges.Snapshot;
-                if (!ReferenceEquals(previous.Hub, next.Hub)) changes |= LiveChanges.Hub;
-                if (!ReferenceEquals(previous.Recall, next.Recall)) changes |= LiveChanges.Recall;
                 if (!ReferenceEquals(previous.Prices, next.Prices)) changes |= LiveChanges.Prices;
                 if (!ReferenceEquals(previous.Usage, next.Usage)) changes |= LiveChanges.Usage;
                 if (previous.History != next.History || (requestedPage == "Agents" && previous.Day != next.Day))
@@ -286,13 +232,9 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
                 else if (changes.HasFlag(LiveChanges.Snapshot) && next.Snapshot?.Error is null)
                     Snapshot = null;
 
-                Hub = next.Hub?.Value;
-                Recall = next.Recall?.Value;
-                if (next.Recall?.Value?.Paths is { } nextRecallPaths && nextRecallPaths != RecallPaths)
-                    RestartMonitoring();
                 CanvasPrices = next.Prices?.Value;
                 HistoryTotals = next.Usage?.Value;
-                string? error = next.Snapshot?.Error ?? next.Usage?.Error ?? next.Hub?.Value?.Errors.FirstOrDefault();
+                string? error = next.Snapshot?.Error ?? next.Usage?.Error;
                 if (ReadError != error) changes |= LiveChanges.Overview;
                 ReadError = error;
                 if (changes != LiveChanges.None) Refreshed?.Invoke(changes);
@@ -326,31 +268,9 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     {
         string folder = settings.DataFolder;
         DateOnly today = DateOnly.FromDateTime(DateTime.Today);
-        var merged = Version(folder, "agents.json");
-        var snapshotStamp = new InputVersion(merged, merged.Length < 0 ? (Version(folder, "agents-A.json") is { Length: >= 0 } fromA ? fromA : Version(folder, "agents-B.json")) : null);
+        var snapshotStamp = new InputVersion(Version(folder, "agents.json"));
         var snapshot = await ReadAsync(previous.Snapshot, snapshotStamp,
             () => reader.ReadAsync(folder, cancellation), "Snapshot");
-
-        ReadPart<HubData>? hub = null;
-        if (requestedPage is "Projects" or "Today")
-        {
-            var hubStamp = new InputVersion(Version(settings.HubFolder, "dashboard-data.json"),
-                Version(settings.HubFolder, "office.json"));
-            hub = await ReadAsync(previous.Hub, hubStamp,
-                async () => await hubReader.ReadAsync(settings.HubFolder, cancellation), "Hub");
-        }
-
-        ReadPart<RecallData>? recall = null;
-        if (requestedPage == "Recall")
-        {
-            var recallPaths = RecallPaths.Resolve(settings);
-            var recallStamp = new InputVersion(
-                VersionPath(recallPaths.SummaryJson),
-                VersionPath(recallPaths.Csv),
-                Tertiary: VersionPath(recallPaths.Html));
-            recall = await ReadAsync(previous.Recall, recallStamp,
-                async () => await recallReader.ReadAsync(recallPaths, cancellation), "Recall");
-        }
 
         ReadPart<CanvasPrices>? prices = null;
         if (requestedPage == "Canvas")
@@ -376,15 +296,13 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
             }
         }
 
-        return new(snapshot, hub, prices, usage, history, today, recall);
+        return new(snapshot, prices, usage, history, today);
     }
 
     private static async Task<ReadPart<T>> ReadAsync<T>(ReadPart<T>? previous, InputVersion input,
         Func<Task<T?>> read, string name) where T : class
     {
-        if (previous is { Error: null } && previous.Input == input &&
-            previous.Value is not HubData { Errors.Count: > 0 } &&
-            previous.Value is not RecallData { Errors.Count: > 0 }) return previous;
+        if (previous is { Error: null } && previous.Input == input) return previous;
         try { return new(input, await read(), null); }
         catch (Exception error) when (IsReadError(error))
         {
@@ -449,26 +367,11 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
 
     private sealed record FileVersion(string Path, DateTime WriteTime, long Length);
     private sealed record InputVersion(FileVersion Primary, FileVersion? Secondary = null,
-        DateOnly? Day = null, bool IncludeWeek = false, FileVersion? Tertiary = null);
+        DateOnly? Day = null, bool IncludeWeek = false);
     private sealed record ReadPart<T>(InputVersion Input, T? Value, string? Error);
-    private sealed record ReadFrame(ReadPart<Snapshot>? Snapshot = null, ReadPart<HubData>? Hub = null,
+    private sealed record ReadFrame(ReadPart<Snapshot>? Snapshot = null,
         ReadPart<CanvasPrices>? Prices = null, ReadPart<SnapshotTotals>? Usage = null,
-        InputVersion? History = null, DateOnly Day = default, ReadPart<RecallData>? Recall = null);
-}
-
-internal sealed class RecallRowItem(RecallLedgerRow row) : ObservableObject
-{
-    private string age = "\u2014";
-    private Brush? statusBrush;
-    public RecallLedgerRow Row { get; } = row;
-    public string Machine => string.IsNullOrWhiteSpace(Row.Machine) ? "\u2014" : Row.Machine;
-    public string Source => string.IsNullOrWhiteSpace(Row.Source) ? "\u2014" : Row.Source;
-    public string Path => string.IsNullOrWhiteSpace(Row.RelativePath) ? "\u2014" : Row.RelativePath;
-    public string Step => Row.DisplayStep;
-    public string AccessibleName => $"{Machine} {Source}, {Path}, {Step}, {Age}";
-    public Brush? StatusBrush { get => statusBrush; set => SetProperty(ref statusBrush, value); }
-    public string Age { get => age; private set => SetProperty(ref age, value); }
-    public void Tick(DateTimeOffset now) => Age = Formatters.Ago(Row.StuckSince, now);
+        InputVersion? History = null, DateOnly Day = default);
 }
 
 internal sealed class RunRow(Run run, int depth) : ObservableObject
@@ -477,7 +380,7 @@ internal sealed class RunRow(Run run, int depth) : ObservableObject
     private Brush? statusBrush;
     public Run Run { get; } = run;
     public string Title => Run.DisplayTitle;
-    public string Metadata => string.Join(" · ", new[] { Run.Project, Run.Model, Run.Machine }
+    public string Metadata => string.Join(" · ", new[] { Run.Project, Run.Model }
         .Where(value => !string.IsNullOrWhiteSpace(value)));
     public string AccessibleName => $"{Title}, {Run.Tool}, {Metadata}, {Run.Status}";
     public string TokenCount => Formatters.Tokens(Run.Tokens.Total);
@@ -489,8 +392,6 @@ internal sealed class RunRow(Run run, int depth) : ObservableObject
         "claude" => "\uE8BD",
         "codex" => "\uE943",
         "opencode" => "\uE756",
-        "job" => "\uE7C4",
-        "orchestrator" => "\uE8B1",
         _ => "\uE8D4"
     };
 

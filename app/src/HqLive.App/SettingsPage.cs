@@ -5,18 +5,53 @@ using Microsoft.UI.Xaml.Documents;
 using Microsoft.Win32;
 using System.Diagnostics;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace HqLive.App;
 
 internal sealed partial class MainWindow
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private string InstallScript => Path.Combine(model.Settings.DataFolder, "scripts", "install-tasks-A.ps1");
-    private string InstallCommand => $"powershell.exe -NoProfile -File \"{InstallScript}\" -Data \"{model.Settings.DataFolder}\"";
-    private string CollectorCommand =>
-        $"Set-Location -LiteralPath '{Path.Combine(model.Settings.DataFolder, "collector").Replace("'", "''")}'\n" +
-        $"python -m hqlive run --machine A --data \"{model.Settings.DataFolder}\"";
+    private const string StartupValueName = "HQLivePublic";
+
+    private sealed record InstallManifest(string? TaskName, string? PythonExe);
+
+    private static InstallManifest ReadInstallManifest()
+    {
+        string path = Path.Combine(AppSettings.DefaultAppDataFolder, "install.json");
+        try
+        {
+            if (File.Exists(path))
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var doc = JsonDocument.Parse(stream);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    string? task = doc.RootElement.TryGetProperty("task_name", out var t) && t.ValueKind == JsonValueKind.String
+                        ? t.GetString() : null;
+                    string? python = doc.RootElement.TryGetProperty("python_exe", out var p) && p.ValueKind == JsonValueKind.String
+                        ? p.GetString() : null;
+                    return new(task, python);
+                }
+            }
+        }
+        catch (Exception error) when (LiveViewModel.IsReadError(error)) { }
+        return new(null, null);
+    }
+
+    private static string InstalledTaskName() =>
+        ReadInstallManifest().TaskName is { Length: > 0 } task ? task : "HQLivePublic-Collector";
+
+    private static string InstalledPythonExe()
+    {
+        if (ReadInstallManifest().PythonExe is { Length: > 0 } python) return python;
+        string? localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(localAppData))
+            localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "";
+        return Path.Combine(localAppData, "Programs", "HQLivePublic", ".venv", "Scripts", "python.exe");
+    }
+
+    private string DiagnosticsCommand =>
+        $"& \"{InstalledPythonExe()}\" -I -m hqlive doctor --data \"{model.Settings.DataFolder}\" --json";
 
     private UIElement CollectorSetup()
     {
@@ -26,35 +61,53 @@ internal sealed partial class MainWindow
         headline.TextAlignment = TextAlignment.Center;
         var message = collectorMessage ?? Secondary("Collector data is unavailable.");
         message.TextAlignment = TextAlignment.Center;
-        var content = Stack(icon, headline, message);
-        var canInstall = File.Exists(InstallScript);
+        var guidance = Secondary("Run scripts\\install.ps1 from the repository to set up the local collector task, or restart the installed task below.");
+        guidance.TextAlignment = TextAlignment.Center;
+        var content = Stack(icon, headline, message, guidance);
         var status = Secondary("");
-        var install = Name(new Button
+        status.TextAlignment = TextAlignment.Center;
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
+        var restart = Name(new Button { Content = "Restart collector task" }, "Restart collector task");
+        restart.Click += async (_, _) => await RunAction(restart, status, () => RestartCollectorTaskAsync(status));
+        var copy = Name(new Button { Content = "Copy doctor command" }, "Copy doctor command");
+        copy.Click += (_, _) =>
         {
-            Content = canInstall ? "Install collector task" : "Copy install command",
-            HorizontalAlignment = HorizontalAlignment.Center
-        }, canInstall ? "Install collector task" : "Copy install command");
-        ToolTipService.SetToolTip(install, InstallCommand);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(install, InstallCommand);
-        if (!canInstall)
-        {
-            install.Click += (_, _) => Copy(InstallCommand);
-            content.Children.Add(install);
-            return Card(content, new Thickness(24));
-        }
-        install.Click += async (_, _) => await RunAction(install, status, async () =>
-        {
-            var info = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
-            foreach (string argument in new[] { "-NoProfile", "-File", InstallScript, "-Data", model.Settings.DataFolder })
-                info.ArgumentList.Add(argument);
-            using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start the collector installer.");
-            await process.WaitForExitAsync();
-            status.Text = process.ExitCode == 0 ? "Collector task installed." : $"Installer exited with code {process.ExitCode}.";
-        });
-        content.Children.Add(install);
+            Copy(DiagnosticsCommand);
+            status.Text = "Doctor command copied.";
+        };
+        actions.Children.Add(restart);
+        actions.Children.Add(copy);
+        content.Children.Add(actions);
         content.Children.Add(status);
         if (model.ReadError is { } error) content.Children.Add(Secondary(error));
         return Card(content, new Thickness(24));
+    }
+
+    private static async Task RestartCollectorTaskAsync(TextBlock status)
+    {
+        string taskName = InstalledTaskName();
+        using (var stop = StartProcess("schtasks.exe", ["/End", "/TN", taskName]))
+        {
+            await stop.WaitForExitAsync();
+        }
+        using var start = StartProcess("schtasks.exe", ["/Run", "/TN", taskName]);
+        await start.WaitForExitAsync();
+        status.Text = start.ExitCode == 0
+            ? $"Collector task '{taskName}' restarted."
+            : $"Could not start task '{taskName}' (exit {start.ExitCode}). Re-run scripts\\install.ps1.";
+    }
+
+    private static Process StartProcess(string fileName, IEnumerable<string> arguments)
+    {
+        var info = new ProcessStartInfo(fileName)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (string arg in arguments) info.ArgumentList.Add(arg);
+        return Process.Start(info) ?? throw new InvalidOperationException($"Could not start {fileName}.");
     }
 
     private UIElement BuildSettings()
@@ -65,8 +118,6 @@ internal sealed partial class MainWindow
             Value = settings.RefreshIntervalSeconds, Width = 140,
             Minimum = 1, Maximum = 3600, SmallChange = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
         }, "Refresh interval in seconds"));
-        var data = Edit("Data folder", settings.DataFolder);
-        var hub = Edit("Hub folder", settings.HubFolder);
         var theme = Name(new ComboBox { ItemsSource = Enum.GetNames<AppTheme>(), SelectedIndex = (int)settings.Theme }, "Theme");
         var reduce = Toggle("Reduce transparency", settings.ReduceTransparency);
         var refract = Toggle("Refraction", settings.Refraction);
@@ -75,7 +126,6 @@ internal sealed partial class MainWindow
         var failed = Toggle("Agent failed", settings.NotifyFailed);
         var limit60 = Toggle("5-hour limit reaches 60%", settings.NotifyLimit60);
         var limit85 = Toggle("5-hour limit reaches 85%", settings.NotifyLimit85);
-        var offline = Toggle("Laptop B went offline", settings.NotifyWorkerOffline);
         var paused = Toggle("Pause notifications", settings.PauseNotifications);
         var canvasSize = Name(new ComboBox { ItemsSource = new[] { "Tokens", "Elapsed" },
             SelectedIndex = (int)settings.CanvasSizeBy }, "Canvas size by");
@@ -85,16 +135,14 @@ internal sealed partial class MainWindow
         {
             if (double.IsNaN(interval.Value) || interval.Value is < 1 or > 3600 || interval.Value != Math.Truncate(interval.Value))
                 throw new ArgumentException("Enter a whole refresh interval between 1 and 3600 seconds.");
-            string dataFolder = LocalFolder(data.Text);
-            string hubFolder = LocalFolder(hub.Text);
             var candidate = model.Settings with
             {
                 RefreshIntervalSeconds = (int)interval.Value,
-                DataFolder = dataFolder, HubFolder = hubFolder, Theme = (AppTheme)Math.Max(0, theme.SelectedIndex),
+                Theme = (AppTheme)Math.Max(0, theme.SelectedIndex),
                 ReduceTransparency = reduce.IsOn, Refraction = refract.IsOn,
                 CanvasSizeBy = (CanvasSizeBy)Math.Max(0, canvasSize.SelectedIndex),
                 StartWithWindows = start.IsOn, NotifyFinished = finished.IsOn, NotifyFailed = failed.IsOn,
-                NotifyLimit60 = limit60.IsOn, NotifyLimit85 = limit85.IsOn, NotifyWorkerOffline = offline.IsOn,
+                NotifyLimit60 = limit60.IsOn, NotifyLimit85 = limit85.IsOn,
                 PauseNotifications = paused.IsOn
             };
             bool startupChanged = candidate.StartWithWindows != model.Settings.StartWithWindows;
@@ -103,6 +151,7 @@ internal sealed partial class MainWindow
             {
                 await model.UpdateSettingsAsync(current => candidate with
                 {
+                    DataFolder = current.DataFolder,
                     PillX = current.PillX, PillY = current.PillY, MainWindow = current.MainWindow,
                     CanvasPositions = current.CanvasPositions, CanvasShowFinished = current.CanvasShowFinished,
                     CanvasLegendCollapsed = current.CanvasLegendCollapsed,
@@ -116,28 +165,10 @@ internal sealed partial class MainWindow
                 throw;
             }
             ApplyTheme();
-            if (settings.DataFolder != candidate.DataFolder)
-            {
-                if (currentPage == "Settings") ShowPage();
-                return;
-            }
             settingsStatus.Text = "Settings saved.";
         });
 
-        string configPath = Path.Combine(settings.DataFolder, "config.json");
         string pricesPath = Path.Combine(settings.DataFolder, "prices.json");
-        var host = Edit("Laptop B host", "worker");
-        var hostStatus = Text("", "Caption");
-        var configSave = ActionButton("Save B host", () => { });
-        configSave.Click += async (_, _) => await RunAction(configSave, hostStatus, async () =>
-        {
-            if (string.IsNullOrWhiteSpace(host.Text)) throw new ArgumentException("Enter the worker hostname.");
-            var config = await LocalJson.ReadAsync<JsonObject>(configPath) ?? new();
-            config["b_host"] = host.Text.Trim();
-            await SettingsStore.WriteTextAsync(configPath, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-            hostStatus.Text = "Worker host saved.";
-        });
-
         var prices = Edit("Prices JSON", "");
         prices.AcceptsReturn = true;
         prices.TextWrapping = TextWrapping.Wrap;
@@ -156,7 +187,35 @@ internal sealed partial class MainWindow
         priceButtons.Children.Add(priceSave);
         priceButtons.Children.Add(revert);
 
+        var collectorActionStatus = Secondary("");
+        var collectorButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var restartTask = ActionButton("Restart collector task", () => { });
+        restartTask.Click += async (_, _) => await RunAction(restartTask, collectorActionStatus, () => RestartCollectorTaskAsync(collectorActionStatus));
+        var runDoctor = ActionButton("Run diagnostics", () => { });
+        runDoctor.Click += async (_, _) => await RunAction(runDoctor, collectorActionStatus, async () =>
+        {
+            string python = InstalledPythonExe();
+            if (!File.Exists(python))
+                throw new FileNotFoundException($"Installed collector venv not found at {python}. Run scripts\\install.ps1 first.");
+            using var process = StartProcess(python, ["-I", "-m", "hqlive", "doctor", "--data", model.Settings.DataFolder]);
+            string output = await process.StandardOutput.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            collectorActionStatus.Text = string.IsNullOrWhiteSpace(output)
+                ? $"Doctor exited with code {process.ExitCode}."
+                : output.Trim();
+        });
+        var copyDoctor = ActionButton("Copy doctor command", () =>
+        {
+            Copy(DiagnosticsCommand);
+            collectorActionStatus.Text = "Doctor command copied.";
+        });
+        collectorButtons.Children.Add(restartTask);
+        collectorButtons.Children.Add(runDoctor);
+        collectorButtons.Children.Add(copyDoctor);
+
         collectorMessage = Text("");
+        var activeFolderValue = Selectable(settings.DataFolder, mono: true);
+        var moveHint = Secondary("To change the data folder for both the app and collector task, run: scripts\\install.ps1 -DataDir \"<path>\". Launch with --data \"<path>\" for temporary diagnostics.");
         var body = Stack(Text("Settings", "Title"),
             SettingsGroup("Appearance and refresh",
                 SettingsRow("Theme", "Choose a light or dark theme, or follow Windows.", theme),
@@ -165,30 +224,21 @@ internal sealed partial class MainWindow
                 SettingsRow("Canvas size by", "Use total tokens or elapsed time for node diameter.", canvasSize),
                 SettingsRow("Refresh interval", "Seconds between automatic refreshes.", interval),
                 SettingsRow("Start with Windows", "Start HQ Live in the tray when you sign in.", start)),
-            SettingsGroup("Folders",
-                SettingsRow("Data folder", "Collector data and run history.", data),
-                SettingsRow("Hub folder", "Project and office data.", hub),
-                SettingsRow("Open data folder", "Browse the collector files in Explorer.",
-                    ActionButton("Open folder", () => OpenExplorer(model.Settings.DataFolder), "Open data folder"))),
+            SettingsGroup("Data folder",
+                SettingsRow("Active data folder", "Collector snapshot, config, and SQLite history.",
+                    Stack(activeFolderValue, ActionButton("Open folder", () => OpenExplorer(model.Settings.DataFolder), "Open data folder")))),
+            moveHint,
             SettingsGroup("Notifications",
                 SettingsRow("Agent finished", "Notify when a run completes.", finished),
                 SettingsRow("Agent failed", "Notify when a run fails.", failed),
-                SettingsRow("5-hour limit reaches 60%", "Show the Codex handoff reminder.", limit60),
-                SettingsRow("5-hour limit reaches 85%", "Warn when the limit is close.", limit85),
-                SettingsRow("Laptop B went offline", "Notify when the worker disconnects.", offline),
+                SettingsRow("5-hour limit reaches 60%", "Notify when 5-hour Claude usage reaches 60%.", limit60),
+                SettingsRow("5-hour limit reaches 85%", "Warn when 5-hour Claude usage reaches 85%.", limit85),
                 SettingsRow("Pause notifications", "Temporarily silence all notifications.", paused)),
             save, settingsStatus,
-            SettingsGroup("Collector configuration",
-                SettingsRow("Laptop B host", "Hostname used to reach the worker.", Stack(host, configSave, hostStatus))),
             SettingsGroup("Token prices",
                 SettingsRow("Prices JSON", "Edit the rates used for cost estimates.", Stack(prices, priceButtons, priceStatus))),
-            Card(Stack(Text("Collector status", "Subtitle"), collectorMessage, Text(CollectorCommand),
-                ActionButton("Copy start command", () => Copy(CollectorCommand)))));
-        _ = RunAction(configSave, hostStatus, async () =>
-        {
-            var config = await LocalJson.ReadAsync<JsonObject>(configPath);
-            host.Text = config?["b_host"]?.GetValue<string>() ?? "worker";
-        });
+            Card(Stack(Text("Collector status", "Subtitle"), collectorMessage,
+                Selectable(DiagnosticsCommand, mono: true), collectorButtons, collectorActionStatus)));
         _ = RunAction(revert, priceStatus, ReadPrices);
         return Scroll(body, "Settings");
 
@@ -204,23 +254,20 @@ internal sealed partial class MainWindow
         if (collectorMessage is null) return;
         var snapshot = model.Snapshot;
         var beats = snapshot?.Heartbeats;
-        var local = beats?.GetValueOrDefault("A");
+        var local = beats?.GetValueOrDefault("local");
         string state = local?.LastPass switch
         {
             null => snapshot is null ? "Collector data is unavailable." : "Collector heartbeat is unavailable.",
-            { } time when model.Now - time > TimeSpan.FromSeconds(60) => $"Collector not running · A last seen {Formatters.Ago(time, model.Now)}",
-            { } time => $"Collector active · A last seen {Formatters.Ago(time, model.Now)}"
+            { } time when model.Now - time > TimeSpan.FromSeconds(60) => $"Collector not running · This device last seen {Formatters.Ago(time, model.Now)}",
+            { } time => $"Collector active · This device last seen {Formatters.Ago(time, model.Now)}"
         };
-        if (currentPage == "Settings" && beats is not null)
+        if (currentPage == "Settings" && local is not null)
         {
-            foreach (var (machine, beat) in beats.OrderBy(item => item.Key))
-            {
-                state += $"\n{machine} · Last pass {FullTime(beat.LastPass) ?? "—"} · {beat.PassMs?.ToString("0.##") ?? "—"} ms" +
-                    (beat.Version is { } version ? $" · v{version}" : "");
-                if (beat.Sources.Count > 0)
-                    state += "\n" + Join(beat.Sources.Select(item => $"{item.Key} {item.Value}").ToArray());
-                foreach (var error in beat.Errors) state += $"\n{error}";
-            }
+            state += $"\nThis device · Last pass {FullTime(local.LastPass) ?? "—"} · {local.PassMs?.ToString("0.##") ?? "—"} ms" +
+                (local.Version is { } version ? $" · v{version}" : "");
+            if (local.Sources.Count > 0)
+                state += "\n" + Join(local.Sources.Select(item => $"{item.Key} {item.Value}").ToArray());
+            foreach (var error in local.Errors) state += $"\n{error}";
         }
         collectorMessage.Text = state;
     }
@@ -314,7 +361,7 @@ internal sealed partial class MainWindow
     private static void ConfigureStartup(bool enabled)
     {
         using var key = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (enabled) key.SetValue("HQLive", $"\"{Environment.ProcessPath}\" --minimized");
-        else key.DeleteValue("HQLive", throwOnMissingValue: false);
+        if (enabled) key.SetValue(StartupValueName, $"\"{Environment.ProcessPath}\" --minimized");
+        else key.DeleteValue(StartupValueName, throwOnMissingValue: false);
     }
 }

@@ -47,9 +47,9 @@ internal sealed partial class MainWindow
             CornerRadius = new CornerRadius(20), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
         }, "Search run history"));
         search.TextChanged += (_, _) => ScheduleHistory();
-        var filterGrid = new ResponsiveCards(width => width >= 720 ? 7 : width >= 480 ? 4 : 3, 8);
+        var filterGrid = new ResponsiveCards(width => width >= 720 ? 6 : width >= 480 ? 3 : 2, 8);
         filters.Clear();
-        foreach (string name in new[] { "Tool", "Machine", "Project", "Status", "Model" })
+        foreach (string name in new[] { "Tool", "Project", "Status", "Model" })
         {
             var picker = Name(new ListView
             {
@@ -213,7 +213,7 @@ internal sealed partial class MainWindow
         string path = model.HistoryPath;
         var fromDay = from?.Date is { } start ? DateOnly.FromDateTime(start.DateTime) : (DateOnly?)null;
         var throughDay = through?.Date is { } end ? DateOnly.FromDateTime(end.DateTime) : (DateOnly?)null;
-        var filter = new RunFilter(search.Text, Filter("Tool"), Filter("Machine"), Filter("Project"), Filter("Status"),
+        var filter = new RunFilter(search.Text, Filter("Tool"), null, Filter("Project"), Filter("Status"),
             Filter("Model"), fromDay, throughDay);
         var repository = new HistoryRepository(path);
 
@@ -284,7 +284,6 @@ internal sealed partial class MainWindow
             try
             {
                 Set("Tool", rows.Select(row => row.Tool));
-                Set("Machine", rows.Select(row => row.Machine));
                 Set("Project", rows.Select(row => row.Project));
                 Set("Status", rows.Select(row => row.Status));
                 Set("Model", rows.Select(row => row.Model));
@@ -355,7 +354,7 @@ internal sealed partial class MainWindow
         AddField(runFields, "ID", idValue);
         AddField(runFields, "Tool", Selectable(run.Tool is null ? null : ToolName(run.Tool)));
         AddField(runFields, "Kind", Selectable(run.Kind));
-        AddField(runFields, "Machine", Selectable(run.Machine));
+        AddField(runFields, "Device", Selectable(Formatters.MachineLabel(run.Machine)));
         AddField(runFields, "Status", Selectable(Join(run.Status, run.StatusDetail)));
         AddField(runFields, "Project", Selectable(run.Project));
         AddField(runFields, "Working directory", Selectable(run.Cwd, mono: true));

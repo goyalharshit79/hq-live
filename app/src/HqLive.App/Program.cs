@@ -9,8 +9,8 @@ internal static class Program
     private static void Main()
     {
         // Publish the event before taking ownership so early launches can signal it.
-        using var activation = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\HQLive.Activate");
-        using var mutex = new Mutex(false, @"Local\HQLive.SingleInstance");
+        using var activation = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\HQLivePublic.Activate");
+        using var mutex = new Mutex(false, @"Local\HQLivePublic.SingleInstance");
         if (!TryTakeOwnership(mutex))
         {
             activation.Set();

@@ -48,10 +48,10 @@ public sealed class CanvasTests
     }
 
     [Fact]
-    public void LayoutConvergesAndRetainsPositionsAcrossRefresh()
+    public void LayoutCentersAroundOriginConvergesAndRetainsPositionsAcrossRefresh()
     {
-        CanvasLayoutNode[] nodes = [new("a", null, "A", 32), new("a1", "a", "A", 25),
-            new("a2", "a", "A", 25), new("b", null, "B", 30), new("b1", "b", "B", 24)];
+        CanvasLayoutNode[] nodes = [new("a", null, "local", 32), new("a1", "a", "local", 25),
+            new("a2", "a", "local", 25), new("b", null, "local", 30), new("b1", "b", "local", 24)];
         var layout = new CanvasLayout(42);
         var other = new CanvasLayout(42);
         layout.Synchronize(nodes);
@@ -64,7 +64,8 @@ public sealed class CanvasTests
         }
 
         Assert.True(energy < CanvasLayout.SettledEnergy, $"Energy was {energy}");
-        Assert.True(layout.Position("a").X < -100 && layout.Position("b").X > 100);
+        var midpoint = (layout.Position("a") + layout.Position("b")) / 2;
+        Assert.True(midpoint.Length() < 150, $"Roots should settle around origin; midpoint was {midpoint}");
         Assert.InRange(Vector2.Distance(layout.Position("a"), layout.Position("a1")), 110, 195);
         var position = layout.Position("a1");
         Assert.False(layout.Synchronize(nodes.ToArray()));
@@ -78,10 +79,10 @@ public sealed class CanvasTests
     public void NewChildSpawnsNearParentWithoutMovingExistingNodes()
     {
         var layout = new CanvasLayout(42);
-        CanvasLayoutNode parent = new("a", null, "A", 30);
+        CanvasLayoutNode parent = new("a", null, "local", 30);
         layout.Synchronize([parent]);
         var before = layout.Position("a");
-        layout.Synchronize([parent, new("child", "a", "A", 20)]);
+        layout.Synchronize([parent, new("child", "a", "local", 20)]);
         Assert.Equal(before, layout.Position("a"));
         Assert.InRange(Vector2.Distance(before, layout.Position("child")), 50, 65);
     }
@@ -93,9 +94,9 @@ public sealed class CanvasTests
     {
         CanvasLayoutNode[] nodes =
         [
-            new("a", null, "A", 62), new("a1", "a", "A", 42), new("a2", "a", "A", 25), new("a3", "a1", "A", 30),
-            new("b", null, "A", 75), new("b1", "b", "A", 22), new("b2", "b", "A", 48), new("b3", "b", "A", 31),
-            new("c", null, "B", 55), new("c1", "c", "B", 30), new("c2", "c", "B", 24), new("c3", "c", "B", 38)
+            new("a", null, "local", 62), new("a1", "a", "local", 42), new("a2", "a", "local", 25), new("a3", "a1", "local", 30),
+            new("b", null, "local", 75), new("b1", "b", "local", 22), new("b2", "b", "local", 48), new("b3", "b", "local", 31),
+            new("c", null, "local", 55), new("c1", "c", "local", 30), new("c2", "c", "local", 24), new("c3", "c", "local", 38)
         ];
         var layout = new CanvasLayout(42);
         layout.Synchronize(nodes, restoreOverlappingPositions ? nodes.ToDictionary(node => node.Id, _ => Vector2.Zero) : null);
@@ -103,7 +104,6 @@ public sealed class CanvasTests
         for (int i = 0; i < 400 && energy >= CanvasLayout.SettledEnergy; i++) energy = layout.Step();
 
         Assert.True(energy < CanvasLayout.SettledEnergy, $"Energy was {energy}");
-        Assert.True(layout.Position("a").X <= -62 && layout.Position("b").X <= -75 && layout.Position("c").X >= 55);
         for (int i = 0; i < nodes.Length; i++)
         {
             var a = nodes[i];
@@ -191,24 +191,24 @@ public sealed class CanvasTests
     }
 
     [Fact]
-    public void HandoffMapsChildTimingAndExcerptsAndLabelsWorkerCommand()
+    public void HandoffMapsChildTimingAndExcerpts()
     {
-        var parent = new Run { Id = "job", Title = "Start worker", Tool = "job", TaskExcerpt = "Parent data" };
-        var child = new Run { Id = "run", Title = "Worker run", Tool = "opencode", Status = "done",
+        var parent = new Run { Id = "claude:local:parent", Title = "Parent session", Tool = "claude", TaskExcerpt = "Parent data" };
+        var child = new Run { Id = "opencode:local:child", Title = "Child run", Tool = "opencode", Status = "done",
             StartedAt = Now.AddSeconds(-50), EndedAt = Now, Models = ["gemini-4-neon"], Tokens = new(Total: 42),
             TaskExcerpt = new string('a', 2001), ReportExcerpt = new string('b', 2001) };
         var handoff = CanvasHandoff.FromRuns(parent, child, Now);
-        Assert.Equal("Start worker", handoff.From);
-        Assert.Equal("Worker run", handoff.To);
+        Assert.Equal("Parent session", handoff.From);
+        Assert.Equal("Child run", handoff.To);
         Assert.Equal(child.StartedAt, handoff.LaunchedAt);
         Assert.Equal(Now, handoff.FinishedAt);
         Assert.Equal(50, handoff.DurationSeconds);
-        Assert.Equal("Command", handoff.BriefLabel);
+        Assert.Equal("Brief sent", handoff.BriefLabel);
         Assert.Equal(new string('a', 2000), handoff.Brief);
         Assert.Equal(new string('b', 2000), handoff.Result);
         Assert.Equal("gemini-4-neon", handoff.Model);
         Assert.Equal(42, handoff.Tokens.Total);
-        handoff = CanvasHandoff.FromRuns(parent with { Tool = "claude" },
+        handoff = CanvasHandoff.FromRuns(parent,
             child with { Status = "running", EndedAt = null, ReportExcerpt = null }, Now.AddSeconds(2));
         Assert.Equal("Brief sent", handoff.BriefLabel);
         Assert.Null(handoff.FinishedAt);
@@ -258,7 +258,6 @@ public sealed class CanvasTests
     [InlineData("claude", 63, false)]
     [InlineData("claude", 64, true)]
     [InlineData("codex", 100, true)]
-    [InlineData("job", 150, false)]
     [InlineData("opencode", 100, false)]
     [InlineData("opencode", 120, true)]
     public void BadgeNeedsRoomUnderTheGlyph(string tool, float diameter, bool expected) =>
@@ -269,13 +268,14 @@ public sealed class CanvasTests
     {
         Assert.Equal(14, CanvasIdentity.GlyphSize(30));
         Assert.Equal(40, CanvasIdentity.GlyphSize(100));
+        Assert.Equal(new[] { "claude", "codex", "opencode" }, CanvasIdentity.Tools);
         Assert.All(CanvasIdentity.Tools, tool =>
         {
             Assert.NotEmpty(CanvasIdentity.Glyph(tool));
             Assert.NotEqual(CanvasIdentity.Tint(tool, false), CanvasIdentity.Tint(tool, true));
         });
         Assert.Equal(new CanvasRgb(0xC9, 0xA2, 0x7E), CanvasIdentity.Tint("claude", false));
-        Assert.Equal(new CanvasRgb(0x9A, 0x8A, 0xA1), CanvasIdentity.Tint("orchestrator", true));
+        Assert.Equal(new CanvasRgb(0x89, 0xA5, 0x8C), CanvasIdentity.Tint("opencode", true));
     }
 
     [Fact]

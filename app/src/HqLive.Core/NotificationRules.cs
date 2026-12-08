@@ -1,6 +1,6 @@
 ﻿namespace HqLive.Core;
 
-public enum NotificationKind { Finished, Failed, Limit60, Limit85, WorkerOffline }
+public enum NotificationKind { Finished, Failed, Limit60, Limit85 }
 public sealed record NotificationEvent(NotificationKind Kind, string Key, string Title, string Body);
 
 public static class NotificationRules
@@ -30,17 +30,11 @@ public static class NotificationRules
             newWindow.ResetsAt is { } reset && oldWindow.ResetsAt == reset)
         {
             if (settings.NotifyLimit60 && settings.NotifiedLimit60Reset != reset && oldUsage < 60 && newUsage >= 60)
-                Add(NotificationKind.Limit60, reset.UtcDateTime.ToString("O"), "Claude reached 60%", "Codex takes over");
+                Add(NotificationKind.Limit60, reset.UtcDateTime.ToString("O"), "Claude reached 60%", "5-hour plan usage");
             if (settings.NotifyLimit85 && settings.NotifiedLimit85Reset != reset && oldUsage < 85 && newUsage >= 85)
                 Add(NotificationKind.Limit85, reset.UtcDateTime.ToString("O"), "Claude reached 85%", "5-hour plan usage");
         }
 
-        if (settings.NotifyWorkerOffline && previous.Machines.GetValueOrDefault("B")?.Online == true &&
-            current.Machines.GetValueOrDefault("B") is { Online: false } worker)
-        {
-            Add(NotificationKind.WorkerOffline, $"{worker.OfflineSince ?? current.GeneratedAt:O}",
-                "Laptop B is offline", $"Last seen {Formatters.Clock(worker.LastSeen)}");
-        }
         return events;
 
         void Add(NotificationKind kind, string identity, string title, string body)

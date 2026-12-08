@@ -7,7 +7,6 @@ public sealed record CanvasLayoutNode(string Id, string? ParentId, string? Machi
 public sealed class CanvasLayout(int seed = 0)
 {
     public const float SettledEnergy = .01f;
-    public const float MachineOffset = 250;
     private const float Clearance = 6;
 
     private sealed class Body(CanvasLayoutNode node, Vector2 position)
@@ -45,7 +44,7 @@ public sealed class CanvasLayout(int seed = 0)
                 var direction = Direction(node.Id);
                 if (node.ParentId is { } parentId && bodies.TryGetValue(parentId, out var parent))
                     position = parent.Position + direction * (12 + node.Radius + parent.Node.Radius);
-                else position = Anchor(node) + direction * 45;
+                else position = direction * 45;
             }
             bodies.Add(node.Id, new(node, position));
             changed = true;
@@ -76,7 +75,7 @@ public sealed class CanvasLayout(int seed = 0)
         for (int i = 0; i < ordered.Length; i++)
         {
             var a = ordered[i];
-            if (a.Node.ParentId is null) forces[i] += (Anchor(a.Node) - a.Position) * .028f;
+            if (a.Node.ParentId is null) forces[i] += -a.Position * .028f;
             for (int j = i + 1; j < ordered.Length; j++)
             {
                 var b = ordered[j];
@@ -100,7 +99,6 @@ public sealed class CanvasLayout(int seed = 0)
             previousPositions[i] = body.Position;
             // An overdamped step keeps collision corrections from becoming momentum.
             body.Position += forces[i] * (2 * cooling);
-            KeepRootInRegion(body);
         }
         // Resolve both pieces of each footprint after integrating the forces.
         for (int pass = 0; pass < 6; pass++)
@@ -143,23 +141,9 @@ public sealed class CanvasLayout(int seed = 0)
             var split = separation / 2;
             a.Position -= split;
             b.Position += split;
-            // Transfer any movement blocked by a region boundary to the other body.
-            b.Position += KeepRootInRegion(a);
-            a.Position += KeepRootInRegion(b);
-            KeepRootInRegion(a);
             adjusted = true;
         }
     }
-
-    private static Vector2 KeepRootInRegion(Body body)
-    {
-        if (body.Root != body) return Vector2.Zero;
-        float x = body.Position.X, radius = body.Node.Radius;
-        body.Position.X = body.Node.Machine == "B" ? Math.Max(radius, x) : Math.Min(-radius, x);
-        return new(body.Position.X - x, 0);
-    }
-
-    private static Vector2 Anchor(CanvasLayoutNode node) => new(node.Machine == "B" ? MachineOffset : -MachineOffset, 0);
 
     private Vector2 Direction(string id)
     {

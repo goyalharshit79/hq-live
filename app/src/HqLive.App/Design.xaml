@@ -323,43 +323,4 @@
                  MinWidth="44" TextAlignment="Right" VerticalAlignment="Center"/>
     </Grid>
   </DataTemplate>
-  <DataTemplate x:Key="RecallRowTemplate">
-    <Border MaxWidth="1180" Background="{ThemeResource SurfaceBrush}" BorderBrush="{ThemeResource EdgeBrush}"
-            BorderThickness="0,0,0,1" Padding="14,10" Margin="0,0,0,2" CornerRadius="10">
-      <Grid ColumnSpacing="12" AutomationProperties.Name="{Binding AccessibleName}">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="Auto"/>
-          <ColumnDefinition Width="136"/>
-          <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="Auto"/>
-          <ColumnDefinition Width="Auto"/>
-        </Grid.ColumnDefinitions>
-        <Border Width="7" Height="7" CornerRadius="4" VerticalAlignment="Center"
-                Background="{Binding StatusBrush}"/>
-        <Grid Grid.Column="1" ColumnSpacing="6" VerticalAlignment="Center">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*"/>
-          </Grid.ColumnDefinitions>
-          <Border Background="{ThemeResource TrackBrush}" CornerRadius="6" Padding="6,2" VerticalAlignment="Center">
-            <TextBlock Text="{Binding Machine}" Style="{StaticResource LiveCaptionText}" FontWeight="SemiBold"/>
-          </Border>
-          <TextBlock Grid.Column="1" Text="{Binding Source}" Style="{StaticResource LiveCaptionText}"
-                     VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-        </Grid>
-        <TextBlock Grid.Column="2" Text="{Binding Path}" FontFamily="Cascadia Mono" FontSize="12"
-                   Foreground="{ThemeResource PrimaryBrush}" VerticalAlignment="Center"
-                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                   Typography.NumeralAlignment="Tabular"
-                   ToolTipService.ToolTip="{Binding Path}"/>
-        <Border Grid.Column="3" Background="{ThemeResource TrackBrush}" CornerRadius="6"
-                Padding="8,2" VerticalAlignment="Center">
-          <TextBlock Text="{Binding Step}" Style="{StaticResource LiveCaptionText}"
-                     TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxWidth="150"/>
-        </Border>
-        <TextBlock Grid.Column="4" Text="{Binding Age}" Style="{StaticResource LiveCaptionText}"
-                   MinWidth="68" TextAlignment="Right" VerticalAlignment="Center"/>
-      </Grid>
-    </Border>
-  </DataTemplate>
 </ResourceDictionary>

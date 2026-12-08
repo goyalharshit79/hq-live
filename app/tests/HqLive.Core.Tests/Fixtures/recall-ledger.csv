@@ -1,6 +1,0 @@
-machine,source,rel_path,on_disk,captured,delivered,indexed,stuck_step,stuck_since,overdue,extra_note
-A,claude,projects/hq/session-1.jsonl,present,current,acked,indexed,,,false,ok
-A,codex,sessions/2026/12/07/rollout-1.jsonl,present,current,pending,behind,push,2026-12-07T00:15:00+00:00,true,retry-2
-B,claude,projects/worker/session-2.jsonl,present,current,local,behind,ingest,2026-12-07T01:05:00+00:00,false,queued
-A,claude,"projects/a, b/session-3.jsonl",present,changed,acked,indexed,,,false,dirty
-B,opencode,opencode/session-4.json,gone,current,local,indexed,,,false,archived

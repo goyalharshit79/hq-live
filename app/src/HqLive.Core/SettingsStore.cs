@@ -13,12 +13,22 @@ public sealed record CanvasPosition(string Id, float X, float Y)
 
 public sealed record AppSettings
 {
+    public static string DefaultDataFolder => System.IO.Path.Combine(
+        DefaultAppDataFolder, "data");
+
+    public static string DefaultAppDataFolder
+    {
+        get
+        {
+            string? localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(localAppData))
+                localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "";
+            return System.IO.Path.Combine(localAppData, "HQLivePublic");
+        }
+    }
+
     public int RefreshIntervalSeconds { get; init; } = 15;
-    public string DataFolder { get; init; } = @"E:\HQ\live";
-    public string HubFolder { get; init; } = @"E:\HQ";
-    public string? RecallLedgerSummaryJson { get; init; }
-    public string? RecallLedgerCsv { get; init; }
-    public string? RecallLedgerHtml { get; init; }
+    public string DataFolder { get; init; } = DefaultDataFolder;
     public AppTheme Theme { get; init; }
     public bool ReduceTransparency { get; init; }
     public bool Refraction { get; init; } = true;
@@ -31,7 +41,6 @@ public sealed record AppSettings
     public bool NotifyFailed { get; init; } = true;
     public bool NotifyLimit60 { get; init; } = true;
     public bool NotifyLimit85 { get; init; } = true;
-    public bool NotifyWorkerOffline { get; init; } = true;
     public bool PauseNotifications { get; init; }
     public int? PillX { get; init; }
     public int? PillY { get; init; }
@@ -42,8 +51,7 @@ public sealed record AppSettings
 
 public sealed class SettingsStore(string? path = null)
 {
-    public string Path { get; } = path ?? System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HQLive", "settings.json");
+    public string Path { get; } = path ?? System.IO.Path.Combine(AppSettings.DefaultAppDataFolder, "settings.json");
 
     public async Task<AppSettings> LoadAsync(CancellationToken cancellation = default) =>
         await LocalJson.ReadAsync<AppSettings>(Path, cancellation) ?? new();

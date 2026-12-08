@@ -32,16 +32,16 @@ public sealed class HistoryTests : IDisposable
             PRAGMA journal_mode=WAL;
             PRAGMA user_version=1;
             INSERT INTO runs (id,tool,kind,machine,status,title,project,model,updated_at,task_excerpt,total,cost_usd,parent_id)
-            VALUES ('a','claude','session','A','done','Map library shelves','Library Atlas','opus',$today,'A 50%_ trial',1200,0.23,NULL),
-                   ('b','codex','turn','B','failed','Check label width','Label Lab','gpt',$yesterday,'Sample label',200,NULL,NULL),
-                   ('c','claude','subagent','A','done','Verify inventory','Library Atlas','sonnet',$tomorrow,'Check catalog',300,NULL,'a');
+            VALUES ('a','claude','session','local','done','Refactor loader','sample-app','opus',$today,'A 50%_ trial',1200,0.23,NULL),
+                   ('b','codex','session','local','failed','Audit links','docs-site','gpt',$yesterday,'Sample link',200,NULL,NULL),
+                   ('c','claude','subagent','local','done','Verify fixtures','sample-app','sonnet',$tomorrow,'Check fixtures',300,NULL,'a');
             INSERT INTO usage_daily (run_id,day,model,tool,machine,project,total,cost_usd)
-            VALUES ('a','2026-11-25','opus','claude','A','Library Atlas',1200,0.23),
-                   ('a','2026-11-19','opus','claude','A','Library Atlas',400,0.04),
-                   ('c','2026-11-24','sonnet','claude','A','Library Atlas',300,NULL),
-                   ('b','2026-11-25','gpt','codex','B','Label Lab',200,NULL),
-                   ('b','2026-11-18','gpt','codex','B','Label Lab',10000,5.0),
-                   ('b','2026-11-26','gpt','codex','B','Label Lab',10000,5.0);
+            VALUES ('a','2026-11-25','opus','claude','local','sample-app',1200,0.23),
+                   ('a','2026-11-19','opus','claude','local','sample-app',400,0.04),
+                   ('c','2026-11-24','sonnet','claude','local','sample-app',300,NULL),
+                   ('b','2026-11-25','gpt','codex','local','docs-site',200,NULL),
+                   ('b','2026-11-18','gpt','codex','local','docs-site',10000,5.0),
+                   ('b','2026-11-26','gpt','codex','local','docs-site',10000,5.0);
             """;
         command.Parameters.AddWithValue("$today", LocalTime(Today));
         command.Parameters.AddWithValue("$yesterday", LocalTime(Today.AddDays(-1)));
@@ -54,11 +54,10 @@ public sealed class HistoryTests : IDisposable
     {
         Assert.True(repository.Exists);
         Assert.Equal(new[] { "c", "a", "b" }, repository.Search(new()).Select(run => run.Id));
-        Assert.Equal("a", Assert.Single(repository.Search(new(Text: "SHELVES", Tool: "CLAUDE", Machine: "a",
-            Project: "library atlas", Status: "done", Model: "opus", From: Today, Through: Today))).Id);
+        Assert.Equal("a", Assert.Single(repository.Search(new(Text: "LOADER", Tool: "CLAUDE", Machine: "local",
+            Project: "sample-app", Status: "done", Model: "opus", From: Today, Through: Today))).Id);
         Assert.Equal("b", Assert.Single(repository.Search(new(Tool: "codex"))).Id);
-        Assert.Equal("b", Assert.Single(repository.Search(new(Machine: "B"))).Id);
-        Assert.Equal("b", Assert.Single(repository.Search(new(Project: "Label Lab"))).Id);
+        Assert.Equal("b", Assert.Single(repository.Search(new(Project: "docs-site"))).Id);
         Assert.Equal("b", Assert.Single(repository.Search(new(Status: "failed"))).Id);
         Assert.Equal("c", Assert.Single(repository.Search(new(Model: "sonnet"))).Id);
         Assert.Equal("b", Assert.Single(repository.Search(new(Through: Today.AddDays(-1)))).Id);
@@ -103,11 +102,11 @@ public sealed class HistoryTests : IDisposable
         var week = Assert.IsType<UsagePeriod>(totals.Last7d);
         Assert.Equal(1200, day.ByTool["claude"].Total);
         Assert.Equal(1900, week.ByTool["claude"].Total);
-        var library = Assert.Single(week.ByProject.Where(item => item.Project == "Library Atlas"));
-        Assert.Equal(1900, library.Total);
-        Assert.Equal(0.27m, library.CostUsd);
-        Assert.Equal(1600, library.ByModel!["opus"]);
-        Assert.Equal(300, library.ByModel["sonnet"]);
+        var app = Assert.Single(week.ByProject.Where(item => item.Project == "sample-app"));
+        Assert.Equal(1900, app.Total);
+        Assert.Equal(0.27m, app.CostUsd);
+        Assert.Equal(1600, app.ByModel!["opus"]);
+        Assert.Equal(300, app.ByModel["sonnet"]);
         Assert.Equal(1600, Assert.Single(week.ByModel.Where(item => item.Model == "opus")).Total);
         Assert.Null(Assert.Single(week.ByModel.Where(item => item.Model == "gpt")).CostUsd);
         Assert.Equal(200, week.ByTool["codex"].Total);

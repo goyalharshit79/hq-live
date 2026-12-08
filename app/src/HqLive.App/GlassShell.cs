@@ -37,9 +37,6 @@ internal sealed partial class MainWindow
         menu.Children.Add(Item("Canvas", "\uE8A9"));
         menu.Children.Add(Item("Agents", "\uE716"));
         menu.Children.Add(Item("Projects", "\uE8B7"));
-        menu.Children.Add(Item("Today", "\uE787"));
-        menu.Children.Add(Item("Recall", "\uE81C"));
-        menu.Children.Add(Item("Agent Rules", "\uE8A5"));
         var settings = Item("Settings", "\uE713");
         Grid.SetRow(settings, 1);
         sidebar.Children.Add(settings);

@@ -49,8 +49,6 @@ internal sealed class LiveCanvas : Grid
     private readonly Dictionary<Link, EdgeView> edges = [];
     private readonly Dictionary<uint, Vector2> pointers = [];
     private readonly List<(IDisposable Visual, DateTimeOffset Until)> retiring = [];
-    private readonly TextBlock laptopA = Label("Laptop A", "Caption");
-    private readonly TextBlock laptopB = Label("Laptop B", "Caption");
     private readonly TextBlock emptyLabel = Label("Nothing running", "BodyStrong");
     private readonly TextBlock error = Label("", "Caption");
     private readonly DropDownButton sizeButton;
@@ -88,8 +86,6 @@ internal sealed class LiveCanvas : Grid
         this.openRun = openRun;
         this.openHandoff = openHandoff;
         overlay.RenderTransform = overlayTransform;
-        overlay.Children.Add(laptopA);
-        overlay.Children.Add(laptopB);
         overlay.Children.Add(emptyLabel);
         viewport.Clip = viewportClip;
         viewport.Children.Add(host);
@@ -242,7 +238,7 @@ internal sealed class LiveCanvas : Grid
 
     private StackPanel LegendItem(string tool)
     {
-        var shape = new Border { Width = 22, Height = 22, BorderThickness = new Thickness(tool == "orchestrator" ? 2 : 1) };
+        var shape = new Border { Width = 22, Height = 22, BorderThickness = new Thickness(1) };
         switch (tool)
         {
             case "codex": shape.CornerRadius = new CornerRadius(6); break;
@@ -252,7 +248,6 @@ internal sealed class LiveCanvas : Grid
                 shape.RenderTransformOrigin = new Point(.5, .5);
                 shape.RenderTransform = new RotateTransform { Angle = 45 };
                 break;
-            case "job": shape.Width = 30; shape.Height = 17; shape.CornerRadius = new CornerRadius(9); break;
             default: shape.CornerRadius = new CornerRadius(11); break;
         }
         legendShapes[tool] = shape;
@@ -283,7 +278,7 @@ internal sealed class LiveCanvas : Grid
     {
         foreach (var (tool, shape) in legendShapes)
         {
-            shape.Background = tool == "orchestrator" ? null : Tint(tool, dark, dark ? (byte)72 : (byte)56);
+            shape.Background = Tint(tool, dark, dark ? (byte)72 : (byte)56);
             shape.BorderBrush = Tint(tool, dark, 220);
         }
     }
@@ -614,7 +609,7 @@ internal sealed class LiveCanvas : Grid
         string tokens = Formatters.Tokens(run.Tokens.Total);
         string caption = $"{run.Model ?? run.Models.LastOrDefault() ?? "—"} · {elapsed} · {tokens}";
         if (view.Caption.Text != caption) view.Caption.Text = caption;
-        string tool = run.Tool == "job" ? "Worker job" : CanvasIdentity.ToolName(run.Tool);
+        string tool = CanvasIdentity.ToolName(run.Tool);
         if (run.Kind == "subagent") tool += " subagent";
         string name = $"{tool}, {run.DisplayTitle}, {run.Status}, {elapsed}, {tokens} tokens";
         if (AutomationProperties.GetName(view.Button) != name) AutomationProperties.SetName(view.Button, name);
@@ -809,11 +804,6 @@ internal sealed class LiveCanvas : Grid
             edge.Button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             if (visible) PlaceElement(edge.Button, edge.Visual.Midpoint, 24 / zoom);
         }
-        float top = nodes.Count == 0 ? -180 : nodes.Min(pair => layout.Position(pair.Key).Y - pair.Value.Diameter / 2) - 45;
-        PlaceLabel(laptopA, new(-CanvasLayout.MachineOffset, top));
-        PlaceLabel(laptopB, new(CanvasLayout.MachineOffset, top));
-        laptopA.Opacity = laptopB.Opacity = .63;
-        laptopA.Visibility = laptopB.Visibility = empty is null ? Visibility.Visible : Visibility.Collapsed;
         PlaceLabel(emptyLabel, new(0, 34));
     }
 
@@ -853,16 +843,18 @@ internal sealed class LiveCanvas : Grid
         }
         else
         {
-            Vector2 min = new(-CanvasLayout.MachineOffset, float.MaxValue);
-            Vector2 max = new(CanvasLayout.MachineOffset, float.MinValue);
+            Vector2 min = new(float.MaxValue, float.MaxValue);
+            Vector2 max = new(float.MinValue, float.MinValue);
             foreach (var (id, node) in nodes)
             {
                 Vector2 pos = layout.Position(id);
-                min = Vector2.Min(min, pos - new Vector2(94, node.Diameter / 2 + 60));
+                min = Vector2.Min(min, pos - new Vector2(94, node.Diameter / 2 + 24));
                 max = Vector2.Max(max, new(pos.X + 94, (float)Canvas.GetTop(node.Label) + CanvasLabelBox.Height));
             }
-            zoom = Math.Clamp(Math.Min(((float)ActualWidth - 32) / (max.X - min.X),
-                ((float)ActualHeight - 72) / (max.Y - min.Y)), .4f, 1);
+            float spanX = Math.Max(1f, max.X - min.X);
+            float spanY = Math.Max(1f, max.Y - min.Y);
+            zoom = Math.Clamp(Math.Min(((float)ActualWidth - 32) / spanX,
+                ((float)ActualHeight - 72) / spanY), .4f, 1);
             pan = -(min + max) / 2 * zoom + new Vector2(0, 22);
         }
         ApplyTransform();

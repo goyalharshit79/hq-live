@@ -2,14 +2,7 @@
   "schema": 1,
   "generated_at": "2026-11-25T14:20:45+05:30",
   "machines": {
-    "A": {
-      "online": true,
-      "last_seen": "2026-11-25T14:20:45+05:30",
-      "stale": false,
-      "offline_since": null,
-      "collector_ok": true
-    },
-    "B": {
+    "local": {
       "online": true,
       "last_seen": "2026-11-25T14:20:45+05:30",
       "stale": false,
@@ -19,15 +12,15 @@
   },
   "running": [
     {
-      "id": "claude:A:library-01",
+      "id": "claude:local:sample-01",
       "tool": "claude",
       "kind": "session",
-      "machine": "A",
+      "machine": "local",
       "status": "running",
       "status_detail": "busy",
-      "title": "Map library shelving zones",
-      "project": "Library Atlas",
-      "cwd": "E:\\Example\\Library Atlas",
+      "title": "Refactor data loader",
+      "project": "sample-app",
+      "cwd": "C:\\Workspace\\sample-app",
       "branch": "main",
       "model": "claude-opus-5-5",
       "models": [
@@ -52,23 +45,23 @@
       "tool_calls": 4,
       "parent_id": null,
       "children": [
-        "claude:A:library-01/agent-import",
-        "claude:A:library-01/agent-inventory"
+        "claude:local:sample-01/agent-import",
+        "claude:local:sample-01/agent-tests"
       ],
-      "task_excerpt": "Prepare the demo: map library shelving zones.",
+      "task_excerpt": "Refactor the data loader and verify edge cases.",
       "report_excerpt": null,
-      "source_path": "E:\\Example\\Library Atlas\\events-0.jsonl"
+      "source_path": "C:\\Users\\demo\\.claude\\projects\\sample-app\\sample-01.jsonl"
     },
     {
-      "id": "opencode:B:demo-4",
+      "id": "opencode:local:demo-4",
       "tool": "opencode",
       "kind": "session",
-      "machine": "B",
+      "machine": "local",
       "status": "running",
       "status_detail": "busy",
-      "title": "Compare sample barcode scans",
-      "project": "Label Lab",
-      "cwd": "D:\\Example\\Label Lab",
+      "title": "Audit markdown links",
+      "project": "docs-site",
+      "cwd": "C:\\Workspace\\docs-site",
       "branch": "main",
       "model": "gemini-flash",
       "models": [
@@ -93,27 +86,27 @@
       "tool_calls": 4,
       "parent_id": null,
       "children": [],
-      "task_excerpt": "Prepare the demo: compare sample barcode scans.",
+      "task_excerpt": "Audit internal markdown links across the documentation site.",
       "report_excerpt": null,
-      "source_path": "D:\\Example\\Label Lab\\demo.db"
+      "source_path": "C:\\Users\\demo\\.local\\share\\opencode\\opencode.db"
     },
     {
-      "id": "claude:A:library-01/agent-import",
+      "id": "claude:local:sample-01/agent-import",
       "tool": "claude",
       "kind": "subagent",
-      "machine": "A",
+      "machine": "local",
       "status": "running",
       "status_detail": "busy",
-      "title": "Check catalog import rules",
-      "project": "Library Atlas",
-      "cwd": "E:\\Example\\Library Atlas",
+      "title": "Check parser error handling",
+      "project": "sample-app",
+      "cwd": "C:\\Workspace\\sample-app",
       "branch": "main",
       "model": "claude-opus-5-5",
       "models": [
         "claude-opus-5-5"
       ],
       "effort": "medium",
-      "entrypoint": "claude-desktop",
+      "entrypoint": "general-purpose",
       "started_at": "2026-11-25T14:02:11+05:30",
       "updated_at": "2026-11-25T14:19:48+05:30",
       "ended_at": null,
@@ -129,29 +122,29 @@
       "cost_usd": 0.041,
       "cost_source": "estimate",
       "tool_calls": 4,
-      "parent_id": "claude:A:library-01",
+      "parent_id": "claude:local:sample-01",
       "children": [],
-      "task_excerpt": "Prepare the demo: check catalog import rules.",
+      "task_excerpt": "Inspect parser error handling on truncated inputs.",
       "report_excerpt": null,
-      "source_path": "E:\\Example\\Library Atlas\\events-1.jsonl"
+      "source_path": "C:\\Users\\demo\\.claude\\projects\\sample-app\\sample-01\\subagents\\agent-import.jsonl"
     },
     {
-      "id": "claude:A:library-01/agent-inventory",
+      "id": "claude:local:sample-01/agent-tests",
       "tool": "claude",
       "kind": "subagent",
-      "machine": "A",
+      "machine": "local",
       "status": "waiting",
       "status_detail": "idle",
-      "title": "Review branch-level inventory",
-      "project": "Library Atlas",
-      "cwd": "E:\\Example\\Library Atlas",
+      "title": "Review unit test fixtures",
+      "project": "sample-app",
+      "cwd": "C:\\Workspace\\sample-app",
       "branch": "main",
       "model": "claude-sonnet-5",
       "models": [
         "claude-sonnet-5"
       ],
       "effort": "medium",
-      "entrypoint": "claude-desktop",
+      "entrypoint": "general-purpose",
       "started_at": "2026-11-25T14:02:11+05:30",
       "updated_at": "2026-11-25T14:19:10+05:30",
       "ended_at": null,
@@ -167,24 +160,24 @@
       "cost_usd": 0.012,
       "cost_source": "estimate",
       "tool_calls": 4,
-      "parent_id": "claude:A:library-01",
+      "parent_id": "claude:local:sample-01",
       "children": [],
-      "task_excerpt": "Prepare the demo: review branch-level inventory.",
+      "task_excerpt": "Review unit test fixtures for missing edge cases.",
       "report_excerpt": null,
-      "source_path": "E:\\Example\\Library Atlas\\events-2.jsonl"
+      "source_path": "C:\\Users\\demo\\.claude\\projects\\sample-app\\sample-01\\subagents\\agent-tests.jsonl"
     }
   ],
   "recent_finished": [
     {
-      "id": "codex:A:demo-3",
+      "id": "codex:local:demo-3",
       "tool": "codex",
       "kind": "session",
-      "machine": "A",
+      "machine": "local",
       "status": "done",
       "status_detail": "end_turn",
-      "title": "Add retry logic to the label printer",
-      "project": "Library Atlas",
-      "cwd": "E:\\Example\\Library Atlas",
+      "title": "Add retry logic to file reader",
+      "project": "sample-app",
+      "cwd": "C:\\Workspace\\sample-app",
       "branch": "main",
       "model": "gpt-6.2",
       "models": [
@@ -209,81 +202,47 @@
       "tool_calls": 4,
       "parent_id": null,
       "children": [],
-      "task_excerpt": "Prepare the demo: add retry logic to the label printer.",
-      "report_excerpt": "Completed the checks against the synthetic inventory.",
-      "source_path": "E:\\Example\\Library Atlas\\events-3.jsonl"
+      "task_excerpt": "Add retry logic to the snapshot reader.",
+      "report_excerpt": "Added exponential backoff and verified with unit tests.",
+      "source_path": "C:\\Users\\demo\\.codex\\sessions\\2026\\11\\25\\rollout-demo-3.jsonl"
     },
     {
-      "id": "job:B:demo-5",
-      "tool": "job",
-      "kind": "job",
-      "machine": "B",
+      "id": "codex:local:demo-5",
+      "tool": "codex",
+      "kind": "session",
+      "machine": "local",
       "status": "failed",
-      "status_detail": "exit 1",
-      "title": "rebuild-demo-index",
-      "project": "Label Lab",
-      "cwd": "D:\\Example\\Label Lab",
+      "status_detail": "error",
+      "title": "Rebuild search index",
+      "project": "docs-site",
+      "cwd": "C:\\Workspace\\docs-site",
       "branch": "main",
-      "model": null,
-      "models": [],
-      "effort": null,
+      "model": "gpt-6.2",
+      "models": [
+        "gpt-6.2"
+      ],
+      "effort": "low",
       "entrypoint": "cli",
-      "started_at": "2026-11-25T14:02:11+05:30",
-      "updated_at": "2026-11-25T14:10:41+05:30",
-      "ended_at": "2026-11-25T14:10:41+05:30",
-      "duration_s": 510,
+      "started_at": "2026-11-25T13:40:00+05:30",
+      "updated_at": "2026-11-25T13:45:10+05:30",
+      "ended_at": "2026-11-25T13:45:10+05:30",
+      "duration_s": 310,
       "tokens": {
-        "input": 0,
-        "output": 0,
+        "input": 200,
+        "output": 100,
         "cache_read": 0,
         "cache_write": 0,
         "reasoning": 0,
-        "total": 0
+        "total": 300
       },
-      "cost_usd": null,
-      "cost_source": null,
-      "tool_calls": 0,
+      "cost_usd": 0.002,
+      "cost_source": "estimate",
+      "tool_calls": 1,
       "parent_id": null,
       "children": [],
-      "task_excerpt": "Prepare the demo: rebuild-demo-index.",
-      "report_excerpt": "The demo index could not be created because the input fixture was missing.",
-      "source_path": "D:\\Example\\Label Lab\\meta.json"
-    },
-    {
-      "id": "orchestrator:B:demo-6",
-      "tool": "orchestrator",
-      "kind": "job",
-      "machine": "B",
-      "status": "done",
-      "status_detail": "end_turn",
-      "title": "Assemble a reading-room inventory",
-      "project": "Library Atlas",
-      "cwd": "D:\\Example\\Library Atlas",
-      "branch": "main",
-      "model": null,
-      "models": [],
-      "effort": null,
-      "entrypoint": "cli",
-      "started_at": "2026-11-25T14:02:11+05:30",
-      "updated_at": "2026-11-25T14:10:41+05:30",
-      "ended_at": "2026-11-25T14:10:41+05:30",
-      "duration_s": 510,
-      "tokens": {
-        "input": 0,
-        "output": 0,
-        "cache_read": 0,
-        "cache_write": 0,
-        "reasoning": 0,
-        "total": 0
-      },
-      "cost_usd": null,
-      "cost_source": null,
-      "tool_calls": 0,
-      "parent_id": null,
-      "children": [],
-      "task_excerpt": "Prepare the demo: assemble a reading-room inventory.",
-      "report_excerpt": "Completed the checks against the synthetic inventory.",
-      "source_path": "D:\\Example\\Library Atlas\\meta.json"
+      "task_excerpt": "Rebuild the local search index.",
+      "report_excerpt": "Input index fixture was missing.",
+      "source_path": "C:\\Users\\demo\\.codex\\sessions\\2026\\11\\25\\rollout-demo-5.jsonl"
     }
   ],
   "totals": {
@@ -294,8 +253,8 @@
           "cost_usd": 0.128
         },
         "codex": {
-          "total": 5200,
-          "cost_usd": 0.052
+          "total": 5500,
+          "cost_usd": 0.054
         },
         "opencode": {
           "total": 9900,
@@ -304,7 +263,7 @@
       },
       "by_project": [
         {
-          "project": "Library Atlas",
+          "project": "sample-app",
           "total": 18000,
           "cost_usd": 0.18,
           "by_model": {
@@ -314,11 +273,12 @@
           }
         },
         {
-          "project": "Label Lab",
-          "total": 9900,
-          "cost_usd": 0.099,
+          "project": "docs-site",
+          "total": 10200,
+          "cost_usd": 0.101,
           "by_model": {
-            "gemini-flash": 9900
+            "gemini-flash": 9900,
+            "gpt-6.2": 300
           }
         }
       ],
@@ -330,22 +290,22 @@
           "cost_usd": 0.116
         },
         {
-          "model": "claude-sonnet-5",
-          "tool": "claude",
-          "total": 1200,
-          "cost_usd": 0.012
-        },
-        {
-          "model": "gpt-6.2",
-          "tool": "codex",
-          "total": 5200,
-          "cost_usd": 0.052
-        },
-        {
           "model": "gemini-flash",
           "tool": "opencode",
           "total": 9900,
           "cost_usd": 0.099
+        },
+        {
+          "model": "gpt-6.2",
+          "tool": "codex",
+          "total": 5500,
+          "cost_usd": 0.054
+        },
+        {
+          "model": "claude-sonnet-5",
+          "tool": "claude",
+          "total": 1200,
+          "cost_usd": 0.012
         }
       ]
     },
@@ -353,11 +313,11 @@
       "by_tool": {
         "claude": {
           "total": 19200,
-          "cost_usd": 0.128
+          "cost_usd": 0.192
         },
         "codex": {
-          "total": 5200,
-          "cost_usd": 0.052
+          "total": 5500,
+          "cost_usd": 0.054
         },
         "opencode": {
           "total": 9900,
@@ -366,9 +326,9 @@
       },
       "by_project": [
         {
-          "project": "Library Atlas",
+          "project": "sample-app",
           "total": 24400,
-          "cost_usd": 0.18,
+          "cost_usd": 0.244,
           "by_model": {
             "claude-opus-5-5": 18000,
             "claude-sonnet-5": 1200,
@@ -376,11 +336,12 @@
           }
         },
         {
-          "project": "Label Lab",
-          "total": 9900,
-          "cost_usd": 0.099,
+          "project": "docs-site",
+          "total": 10200,
+          "cost_usd": 0.101,
           "by_model": {
-            "gemini-flash": 9900
+            "gemini-flash": 9900,
+            "gpt-6.2": 300
           }
         }
       ],
@@ -392,22 +353,22 @@
           "cost_usd": 0.18
         },
         {
-          "model": "claude-sonnet-5",
-          "tool": "claude",
-          "total": 1200,
-          "cost_usd": 0.012
-        },
-        {
-          "model": "gpt-6.2",
-          "tool": "codex",
-          "total": 5200,
-          "cost_usd": 0.052
-        },
-        {
           "model": "gemini-flash",
           "tool": "opencode",
           "total": 9900,
           "cost_usd": 0.099
+        },
+        {
+          "model": "gpt-6.2",
+          "tool": "codex",
+          "total": 5500,
+          "cost_usd": 0.054
+        },
+        {
+          "model": "claude-sonnet-5",
+          "tool": "claude",
+          "total": 1200,
+          "cost_usd": 0.012
         }
       ]
     }
@@ -416,11 +377,15 @@
     "claude": {
       "five_hour": {
         "used_pct": 41,
-        "resets_at": "2026-11-25T18:00:00+05:30"
+        "resets_at": "2026-11-25T18:00:00+05:30",
+        "captured_at": "2026-11-25T14:20:45+05:30",
+        "source": "statusline"
       },
       "seven_day": {
         "used_pct": 12,
-        "resets_at": "2026-12-01T18:00:00+05:30"
+        "resets_at": "2026-12-01T18:00:00+05:30",
+        "captured_at": "2026-11-25T14:20:45+05:30",
+        "source": "statusline"
       },
       "as_of": "2026-11-25T14:20:45+05:30",
       "source": "statusline"
@@ -437,35 +402,19 @@
         "window_minutes": 10080
       },
       "as_of": "2026-11-25T14:20:45+05:30",
-      "machine": "A"
+      "machine": "local",
+      "source": "session log"
     }
   },
   "heartbeats": {
-    "A": {
+    "local": {
       "last_pass": "2026-11-25T14:20:45+05:30",
       "pass_ms": 38,
-      "version": "1.0.0",
-      "sources": {
-        "claude": "ok",
-        "codex": "ok",
-        "opencode": "absent",
-        "jobs": "absent",
-        "orchestrator": "ok",
-        "limits": "ok"
-      },
-      "errors": [],
-      "skipped_zst": 0
-    },
-    "B": {
-      "last_pass": "2026-11-25T14:20:45+05:30",
-      "pass_ms": 38,
-      "version": "1.0.0",
+      "version": "0.1.0",
       "sources": {
         "claude": "ok",
         "codex": "ok",
         "opencode": "ok",
-        "jobs": "ok",
-        "orchestrator": "ok",
         "limits": "ok"
       },
       "errors": [],
