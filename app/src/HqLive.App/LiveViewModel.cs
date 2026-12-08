@@ -34,6 +34,7 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     private bool refreshing;
     private bool pending;
     private bool disposed;
+    private string? dataFolderOverride;
     public CanvasPrices? CanvasPrices { get; private set; }
     public List<CanvasPosition> CanvasPositionHistory { get; } = [];
 
@@ -46,7 +47,9 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     public event Action<LiveChanges>? Refreshed;
     public event Action? Ticked;
     public event Action<NotificationEvent>? Notification;
-    public string HistoryPath => Path.Combine(Settings.DataFolder, "usage.sqlite");
+    public string ActiveDataFolder => dataFolderOverride ?? Settings.DataFolder;
+    public bool HasDataFolderOverride => dataFolderOverride is not null;
+    public string HistoryPath => Path.Combine(ActiveDataFolder, "usage.sqlite");
     public int RunningCount => Snapshot?.Running.Count(run => run.Status == "running") ?? 0;
     public int WaitingCount => Snapshot?.Running.Count(run => run.Status == "waiting") ?? 0;
     public string ClaudeRemaining
@@ -84,11 +87,11 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
 
     public async Task LoadSettingsAsync(string? dataOverride)
     {
+        dataFolderOverride = dataOverride;
         try { Settings = await store.LoadAsync(lifetime.Token); }
         catch (Exception error) when (IsReadError(error)) { ReadError = error.Message; }
         if (disposed) return;
         CanvasPositionHistory.AddRange((Settings.CanvasPositions ?? []).Take(200));
-        if (dataOverride is not null) Settings = Settings with { DataFolder = dataOverride };
     }
 
     public async Task StartAsync()
@@ -126,10 +129,12 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
             var candidate = change(Settings);
             if (skipUnchanged && candidate == Settings) return;
             await store.SaveAsync(candidate, lifetime.Token);
-            bool newDataFolder = candidate.DataFolder != Settings.DataFolder;
-            bool monitoringChanged = newDataFolder ||
-                candidate.RefreshIntervalSeconds != Settings.RefreshIntervalSeconds;
+            string previousActive = ActiveDataFolder;
+            int previousInterval = Settings.RefreshIntervalSeconds;
             Settings = candidate;
+            bool newDataFolder = ActiveDataFolder != previousActive;
+            bool monitoringChanged = newDataFolder ||
+                candidate.RefreshIntervalSeconds != previousInterval;
             if (newDataFolder)
             {
                 Snapshot = null;
@@ -150,7 +155,7 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
     {
         foreach (var watcher in watchers) watcher.Dispose();
         watchers.Clear();
-        Watch(Settings.DataFolder, ["agents.json", "limits.json", "prices.json", "usage.sqlite", "usage.sqlite-wal", "config.json"]);
+        Watch(ActiveDataFolder, ["agents.json", "limits.json", "prices.json", "usage.sqlite", "usage.sqlite-wal", "config.json"]);
         refreshTimer.Stop();
         refreshTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(Settings.RefreshIntervalSeconds, 1, 3600));
         refreshTimer.Start();
@@ -195,13 +200,13 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
             do
             {
                 pending = false;
-                var settings = Settings;
+                string activeFolder = ActiveDataFolder;
                 var requestedPage = page;
                 int requestedVersion = pageVersion;
                 var previous = frame;
-                var next = await Task.Run(() => ReadFrameAsync(settings, requestedPage, previous, lifetime.Token), lifetime.Token);
+                var next = await Task.Run(() => ReadFrameAsync(activeFolder, requestedPage, previous, lifetime.Token), lifetime.Token);
                 if (disposed) return;
-                if (settings.DataFolder != Settings.DataFolder || requestedVersion != pageVersion) continue;
+                if (activeFolder != ActiveDataFolder || requestedVersion != pageVersion) continue;
 
                 Now = DateTimeOffset.Now;
                 frame = next;
@@ -263,10 +268,9 @@ internal sealed partial class LiveViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task<ReadFrame> ReadFrameAsync(AppSettings settings, string? requestedPage, ReadFrame previous,
+    private async Task<ReadFrame> ReadFrameAsync(string folder, string? requestedPage, ReadFrame previous,
         CancellationToken cancellation)
     {
-        string folder = settings.DataFolder;
         DateOnly today = DateOnly.FromDateTime(DateTime.Today);
         var snapshotStamp = new InputVersion(Version(folder, "agents.json"));
         var snapshot = await ReadAsync(previous.Snapshot, snapshotStamp,

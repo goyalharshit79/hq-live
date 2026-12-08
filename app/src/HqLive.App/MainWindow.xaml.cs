@@ -135,6 +135,9 @@ internal sealed partial class MainWindow : Window
     {
         liveRows.Clear();
         updateLimits.Clear();
+        machineStrip = null;
+        machineDot = null;
+        machineStripLabel = null;
         liveLabel = collectorMessage = null;
         staleBadge = null;
         CloseDetail();
@@ -236,6 +239,7 @@ internal sealed partial class MainWindow : Window
             staleBadge.Visibility = model.Snapshot?.GeneratedAt is { } generated && model.Now - generated > TimeSpan.FromSeconds(60)
                 ? Visibility.Visible : Visibility.Collapsed;
         UpdateCollector();
+        UpdateMachineStrip();
         foreach (var update in updateLimits) update();
         foreach (var row in liveRows.Concat(historyRows)) row.Tick(model.Now);
         if (detailElapsed is not null && DetailIsOpen && detailRun is not null)

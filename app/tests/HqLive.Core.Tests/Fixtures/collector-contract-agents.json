@@ -1,0 +1,156 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-08T17:22:34.847+05:30",
+  "machines": {
+    "local": {
+      "online": true,
+      "last_seen": "2026-12-08T17:22:34.847+05:30",
+      "stale": false,
+      "offline_since": null
+    }
+  },
+  "running": [],
+  "recent_finished": [
+    {
+      "id": "claude:local:00000000-0000-4000-8000-000000000001",
+      "tool": "claude",
+      "kind": "session",
+      "machine": "local",
+      "status": "done",
+      "status_detail": "end_turn",
+      "title": "Synthetic prompt",
+      "project": "sample-app",
+      "cwd": "C:\\Workspace\\sample-app",
+      "branch": "demo",
+      "model": "claude-sonnet-demo",
+      "models": [
+        "claude-sonnet-demo"
+      ],
+      "effort": null,
+      "entrypoint": "cli",
+      "started_at": "2026-12-08T17:22:34.797+05:30",
+      "updated_at": "2026-12-08T17:22:34.797+05:30",
+      "ended_at": "2026-12-08T17:22:34.797+05:30",
+      "duration_s": 0,
+      "tokens": {
+        "input": 2,
+        "output": 4360,
+        "cache_read": 0,
+        "cache_write": 99667,
+        "reasoning": 549,
+        "total": 104029
+      },
+      "cost_usd": null,
+      "cost_source": null,
+      "tool_calls": 1,
+      "parent_id": null,
+      "children": [],
+      "task_excerpt": "Synthetic prompt",
+      "report_excerpt": "Synthetic report",
+      "source_path": "C:\\Users\\demo\\.claude\\projects\\demo\\00000000-0000-4000-8000-000000000001.jsonl",
+      "idle_since": "2026-12-08T17:22:34.797+05:30"
+    }
+  ],
+  "totals": {
+    "today": {
+      "by_tool": {
+        "claude": {
+          "total": 104029,
+          "cost_usd": 0
+        },
+        "codex": {
+          "total": 0,
+          "cost_usd": 0
+        },
+        "opencode": {
+          "total": 0,
+          "cost_usd": 0
+        }
+      },
+      "by_project": [
+        {
+          "project": "sample-app",
+          "total": 104029,
+          "cost_usd": 0,
+          "by_model": {
+            "claude-sonnet-demo": 104029
+          }
+        }
+      ],
+      "by_model": [
+        {
+          "tool": "claude",
+          "model": "claude-sonnet-demo",
+          "total": 104029,
+          "cost_usd": 0
+        }
+      ]
+    },
+    "last_7d": {
+      "by_tool": {
+        "claude": {
+          "total": 104029,
+          "cost_usd": 0
+        },
+        "codex": {
+          "total": 0,
+          "cost_usd": 0
+        },
+        "opencode": {
+          "total": 0,
+          "cost_usd": 0
+        }
+      },
+      "by_project": [
+        {
+          "project": "sample-app",
+          "total": 104029,
+          "cost_usd": 0,
+          "by_model": {
+            "claude-sonnet-demo": 104029
+          }
+        }
+      ],
+      "by_model": [
+        {
+          "tool": "claude",
+          "model": "claude-sonnet-demo",
+          "total": 104029,
+          "cost_usd": 0
+        }
+      ]
+    }
+  },
+  "limits": {},
+  "heartbeats": {
+    "local": {
+      "last_pass": "2026-12-08T17:22:34.847+05:30",
+      "version": "0.1.0",
+      "sources": {
+        "claude": "ok",
+        "codex": "disabled",
+        "opencode": "disabled",
+        "limits": "absent"
+      },
+      "errors": [],
+      "skipped_zst": 0,
+      "damaged_zst": 0,
+      "parse_errors": {
+        "claude": 0,
+        "codex": 0
+      },
+      "run_counts": {
+        "claude": 1
+      },
+      "source_ms": {
+        "claude": 25.4,
+        "codex": 0.0,
+        "opencode": 0.0,
+        "limits": 0.3,
+        "store": 57.7,
+        "snapshot": 0.3
+      },
+      "pass_ms": 88.0
+    }
+  }
+}

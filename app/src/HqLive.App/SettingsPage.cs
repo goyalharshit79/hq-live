@@ -51,7 +51,7 @@ internal sealed partial class MainWindow
     }
 
     private string DiagnosticsCommand =>
-        $"& \"{InstalledPythonExe()}\" -I -m hqlive doctor --data \"{model.Settings.DataFolder}\" --json";
+        $"& \"{InstalledPythonExe()}\" -I -m hqlive doctor --data \"{model.ActiveDataFolder}\" --json";
 
     private UIElement CollectorSetup()
     {
@@ -168,7 +168,7 @@ internal sealed partial class MainWindow
             settingsStatus.Text = "Settings saved.";
         });
 
-        string pricesPath = Path.Combine(settings.DataFolder, "prices.json");
+        string pricesPath = Path.Combine(model.ActiveDataFolder, "prices.json");
         var prices = Edit("Prices JSON", "");
         prices.AcceptsReturn = true;
         prices.TextWrapping = TextWrapping.Wrap;
@@ -197,7 +197,7 @@ internal sealed partial class MainWindow
             string python = InstalledPythonExe();
             if (!File.Exists(python))
                 throw new FileNotFoundException($"Installed collector venv not found at {python}. Run scripts\\install.ps1 first.");
-            using var process = StartProcess(python, ["-I", "-m", "hqlive", "doctor", "--data", model.Settings.DataFolder]);
+            using var process = StartProcess(python, ["-I", "-m", "hqlive", "doctor", "--data", model.ActiveDataFolder]);
             string output = await process.StandardOutput.ReadToEndAsync();
             await process.WaitForExitAsync();
             collectorActionStatus.Text = string.IsNullOrWhiteSpace(output)
@@ -214,8 +214,10 @@ internal sealed partial class MainWindow
         collectorButtons.Children.Add(copyDoctor);
 
         collectorMessage = Text("");
-        var activeFolderValue = Selectable(settings.DataFolder, mono: true);
-        var moveHint = Secondary("To change the data folder for both the app and collector task, run: scripts\\install.ps1 -DataDir \"<path>\". Launch with --data \"<path>\" for temporary diagnostics.");
+        var activeFolderValue = Selectable(model.ActiveDataFolder, mono: true);
+        var moveHint = Secondary(model.HasDataFolderOverride
+            ? $"Temporary --data override active (saved default remains {settings.DataFolder}). To move both the app and collector task, run: scripts\\install.ps1 -DataDir \"<path>\"."
+            : "To change the data folder for both the app and collector task, run: scripts\\install.ps1 -DataDir \"<path>\". Launch with --data \"<path>\" for temporary diagnostics.");
         var body = Stack(Text("Settings", "Title"),
             SettingsGroup("Appearance and refresh",
                 SettingsRow("Theme", "Choose a light or dark theme, or follow Windows.", theme),
@@ -226,7 +228,7 @@ internal sealed partial class MainWindow
                 SettingsRow("Start with Windows", "Start HQ Live in the tray when you sign in.", start)),
             SettingsGroup("Data folder",
                 SettingsRow("Active data folder", "Collector snapshot, config, and SQLite history.",
-                    Stack(activeFolderValue, ActionButton("Open folder", () => OpenExplorer(model.Settings.DataFolder), "Open data folder")))),
+                    Stack(activeFolderValue, ActionButton("Open folder", () => OpenExplorer(model.ActiveDataFolder), "Open data folder")))),
             moveHint,
             SettingsGroup("Notifications",
                 SettingsRow("Agent finished", "Notify when a run completes.", finished),

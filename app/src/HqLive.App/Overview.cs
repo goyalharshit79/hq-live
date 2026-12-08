@@ -9,11 +9,17 @@ namespace HqLive.App;
 internal sealed partial class MainWindow
 {
     private readonly List<Action> updateLimits = [];
+    private StackPanel? machineStrip;
+    private StatusDot? machineDot;
+    private string? machineStripLabel;
 
     private UIElement BuildOverview()
     {
         liveRows.Clear();
         updateLimits.Clear();
+        machineStrip = null;
+        machineDot = null;
+        machineStripLabel = null;
         liveLabel = Secondary("");
         staleBadge = Card(Secondary("Stale"), new Thickness(8, 2, 8, 2), GlassVariant.Thin, refracts: false, radius: 12);
         staleBadge.Visibility = Visibility.Collapsed;
@@ -128,6 +134,19 @@ internal sealed partial class MainWindow
 
     private UIElement MachineStrip()
     {
+        var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        var dot = new StatusDot();
+        group.Children.Add(Secondary("This device"));
+        group.Children.Add(dot);
+        machineStrip = group;
+        machineDot = dot;
+        UpdateMachineStrip();
+        return group;
+    }
+
+    private void UpdateMachineStrip()
+    {
+        if (machineStrip is null || machineDot is null) return;
         var state = model.Snapshot?.Machines.GetValueOrDefault("local");
         var beat = model.Snapshot?.Heartbeats.GetValueOrDefault("local");
         bool stale = state?.Stale == true || state?.CollectorOk == false ||
@@ -140,16 +159,20 @@ internal sealed partial class MainWindow
                 ? stale ? "This device · collector stale" : "This device · collector active"
                 : "This device · status unknown"
         };
-        var group = Name(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 }, label);
-        ToolTipService.SetToolTip(group, label);
-        group.Children.Add(Secondary("This device"));
-        group.Children.Add(new StatusDot { Background = StatusBrush(state?.Online switch
+        if (machineStripLabel != label)
+        {
+            machineStripLabel = label;
+            Name(machineStrip, label);
+            ToolTipService.SetToolTip(machineStrip, label);
+        }
+        var brush = StatusBrush(state?.Online switch
         {
             true => stale ? "waiting" : "running",
             false => "failed",
             _ => beat?.LastPass is not null ? (stale ? "waiting" : "running") : "done"
-        }) });
-        return group;
+        });
+        if (!ReferenceEquals(machineDot.Background, brush))
+            machineDot.Background = brush;
     }
 
     private static string WindowName(LimitWindow? window, string fallback) => window?.WindowMinutes switch

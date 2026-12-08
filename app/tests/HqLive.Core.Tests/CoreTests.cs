@@ -49,6 +49,35 @@ public sealed class CoreTests
     }
 
     [Fact]
+    public async Task SnapshotDeserializesCollectorContractOutput()
+    {
+        string? contractDir = Environment.GetEnvironmentVariable("HQLIVE_CONTRACT_DATA_DIR");
+        var reader = new SnapshotReader();
+        Snapshot snapshot;
+        if (!string.IsNullOrWhiteSpace(contractDir))
+        {
+            snapshot = Assert.IsType<Snapshot>(await reader.ReadAsync(contractDir));
+        }
+        else
+        {
+            using var folder = new TemporaryFolder();
+            File.Copy(Path.Combine(Fixtures, "collector-contract-agents.json"), folder.File("agents.json"));
+            snapshot = Assert.IsType<Snapshot>(await reader.ReadAsync(folder.Path));
+            var run = Assert.Single(snapshot.Runs);
+            Assert.Equal("claude", run.Tool);
+            Assert.Equal("local", run.Machine);
+            Assert.Equal(104_029, run.Tokens.Total);
+        }
+
+        Assert.Equal(1, snapshot.Schema);
+        Assert.True(snapshot.Machines.ContainsKey("local"));
+        Assert.True(snapshot.Machines["local"].Online);
+        Assert.True(snapshot.Heartbeats.ContainsKey("local"));
+        Assert.NotNull(snapshot.Heartbeats["local"].LastPass);
+        Assert.NotNull(snapshot.Totals?.Today);
+    }
+
+    [Fact]
     public void SnapshotToleratesMissingAndUnknownFields()
     {
         const string payload = """
