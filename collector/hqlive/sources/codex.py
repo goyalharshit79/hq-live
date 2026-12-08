@@ -5,7 +5,7 @@ from ..logsetup import log_exception
 from ..models import TOKEN_FIELDS, tokens
 from ..source import SourceResult, add_usage, append_run, make_run, track_model, track_time
 from ..state import binary_open, json_record
-from ..util import excerpt, iso_local, local_time, read_json
+from ..util import REPORT_CAP, TASK_CAP, excerpt, iso_local, local_time, read_json
 
 try:
     from compression import zstd
@@ -15,6 +15,9 @@ except ImportError:
 _CALLS = ("function_call", "custom_tool_call", "local_shell_call")
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE)
 _COMPANION_PREFIX = "Codex Companion Task:"
+_TASK_WRAPPER = re.compile(r"^\s*<task>|</task>\s*$")
+_PARSER_VERSION = 2  # Rebuild aggregates to capture item_completed user messages.
+_JOBS_VERSION = 2  # Cached job tuples include the prompt excerpt.
 
 
 def _title(value, limit):
@@ -50,14 +53,25 @@ def _usage(agg, payload, stamp):
     agg["cumulative"] = current
 
 
+def _item_text(item):
+    return "\n".join(part["text"] for part in item.get("content") or []
+                     if isinstance(part, dict) and isinstance(part.get("text"), str))
+
+
 def _event(agg, payload, stamp):
     event = payload.get("type")
     if event == "token_count":
         _usage(agg, payload, stamp)
     elif event == "user_message" and "task" not in agg:
-        task = excerpt(payload.get("message"), 500)
+        task = excerpt(payload.get("message"), TASK_CAP)
         if task:
             agg["task"] = task
+    elif event == "item_completed" and "task" not in agg:
+        item = payload.get("item") or {}
+        if item.get("type") == "UserMessage":
+            task = excerpt(_item_text(item), TASK_CAP)
+            if task:
+                agg["task"] = task
     elif event == "task_started":
         turn = payload.get("turn_id")
         opened = agg.setdefault("open_turns", [])
@@ -72,7 +86,7 @@ def _event(agg, payload, stamp):
         if event == "task_complete":
             agg["turn_status"] = "end_turn"
             if isinstance(payload.get("last_agent_message"), str):
-                agg["report"] = excerpt(payload["last_agent_message"], 1000)
+                agg["report"] = excerpt(payload["last_agent_message"], REPORT_CAP)
         else:
             reason = payload.get("reason")
             agg["turn_status"] = ("error" if isinstance(reason, str)
@@ -128,7 +142,9 @@ def _companion_job(path):
         created = local_time(created).timestamp() if created is not None else None
     except (ValueError, TypeError, OverflowError, OSError):
         created = None
-    return thread, session, created
+    prompt = (data.get("request") or {}).get("prompt")
+    task = _TASK_WRAPPER.sub("", prompt).strip() if isinstance(prompt, str) else ""
+    return thread, session, created, excerpt(task, TASK_CAP)
 
 
 def _companion_jobs(ctx):
@@ -136,15 +152,15 @@ def _companion_jobs(ctx):
     launches = {}
     for path in root.glob("*/jobs/task-*.json"):
         try:
-            job = ctx.state.cached(path, _companion_job, mtime_only=True)
+            job = ctx.state.cached(path, _companion_job, mtime_only=True, cache_version=_JOBS_VERSION)
         except OSError:
             continue
         if job:
-            thread, session, created = job
+            thread, session, created, task = job
             previous = launches.get(thread)
             # A resume can produce another job for the same thread. Use its original launch.
             if previous is None or (created is not None and (previous[1] is None or created < previous[1])):
-                launches[thread] = session, created
+                launches[thread] = session, created, task
     return launches
 
 
@@ -187,7 +203,8 @@ def collect(ctx):
                 continue
         try:
             agg = ctx.state.scan(path, stat, "codex", _parse,
-                                    zstd.open if compressed else binary_open, compressed=compressed)
+                                    zstd.open if compressed else binary_open, compressed=compressed,
+                                 parser_version=_PARSER_VERSION)
             native = agg.get("id")
             if not native:
                 match = _UUID.search(path.name.removesuffix(".zst").removesuffix(".jsonl"))
@@ -202,7 +219,9 @@ def collect(ctx):
             elif detail == "error":
                 status = "failed"
             title = names.get(native) or _title(agg.get("task"), 80) or excerpt(native, 120)
-            session, created = launches.get(native, (None, None))
+            session, created, job_task = launches.get(native, (None, None, ""))
+            if job_task and not agg.get("task"):
+                agg = dict(agg, task=job_task)
             run = make_run(ctx, path, stat, agg, native, status, detail, title=title,
                            parent_id=f"claude:{ctx.config.machine}:{session}" if session else None,
                            ended=agg.get("turn_ended") if not agg.get("open_turns") else None)

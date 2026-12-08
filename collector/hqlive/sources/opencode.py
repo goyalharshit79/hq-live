@@ -10,12 +10,12 @@ from itertools import chain
 from ..models import TOKEN_FIELDS, UsageRow, tokens
 from ..source import SourceResult, make_run
 from ..state import sqlite_marks
-from ..util import iso_local, local_time
+from ..util import REPORT_CAP, TASK_CAP, excerpt, iso_local, local_time
 
 _JOB = re.compile(r"^([A-Za-z0-9_-]{1,64}) \| ")
 _OVERLAP_MS = 15 * 60 * 1000
 _RECENT_ROWIDS = 4096
-_CACHE_VERSION = 1
+_CACHE_VERSION = 2  # Sessions carry task/report excerpts.
 _SESSION_FIELDS = ("id", "parent_id", "directory", "title", "model", "time_created", "time_updated")
 
 
@@ -38,6 +38,47 @@ def _message(row, cutoff):
                          cache.get("read") or 0, cache.get("write") or 0,
                          usage.get("reasoning") or 0),
     }
+
+
+_LINE_NUMBER = re.compile(r"^\d+: ", re.MULTILINE)
+_FILE_WRAPPER = re.compile(r"<path>.*?</path>\s*<type>.*?</type>\s*<content>|</content>|\(End of file[^)]*\)",
+                           re.DOTALL)
+
+
+def _prompt_text(rows):
+    # An @file reference arrives as synthetic parts: a "Called the Read tool" note, then the file body.
+    texts = []
+    for row in rows:
+        part = json.loads(row[0])
+        text = part.get("text")
+        if part.get("type") != "text" or not isinstance(text, str) or text.startswith("Called the "):
+            continue
+        if part.get("synthetic"):
+            text = _LINE_NUMBER.sub("", _FILE_WRAPPER.sub("", text))
+        texts.append(text)
+    return excerpt("\n".join(texts), TASK_CAP)
+
+
+def _first_prompt(db, session_id):
+    row = db.execute("""
+        SELECT id FROM message WHERE session_id = ? AND json_valid(data)
+          AND json_extract(data, '$.role') = 'user' ORDER BY time_created, id LIMIT 1
+    """, (session_id,)).fetchone()
+    if not row:
+        return ""
+    return _prompt_text(db.execute(
+        "SELECT data FROM part WHERE message_id = ? ORDER BY time_created, id", (row[0],)).fetchall())
+
+
+def _last_reply(db, session_id):
+    row = db.execute("""
+        SELECT p.data FROM part p JOIN message m ON m.id = p.message_id
+        WHERE p.session_id = ? AND json_valid(p.data) AND json_valid(m.data)
+          AND json_extract(p.data, '$.type') = 'text' AND json_extract(m.data, '$.role') = 'assistant'
+          AND COALESCE(json_extract(p.data, '$.synthetic'), 0) = 0
+        ORDER BY p.time_created DESC, p.id DESC LIMIT 1
+    """, (session_id,)).fetchone()
+    return excerpt(json.loads(row[0]).get("text"), REPORT_CAP) if row else ""
 
 
 def _index_on(db, table, column):
@@ -96,7 +137,8 @@ def _harvest(db, previous, cutoff):
         old = old_sessions.get(key, {})
         current[key] = dict(session, messages=dict(old.get("messages", {})),
                             deleted_usage=dict(old.get("deleted_usage", {})),
-                            tool_calls=old.get("tool_calls", 0))
+                            tool_calls=old.get("tool_calls", 0),
+                            task=old.get("task", ""), report=old.get("report", ""))
         if (not old or any(old.get(field) != session[field] for field in _SESSION_FIELDS)
                 or session["time_updated"] >= lower or previous.get("version") != _CACHE_VERSION):
             candidates.add(key)
@@ -164,6 +206,12 @@ def _harvest(db, previous, cutoff):
                 GROUP BY session_id
             """, batch):
                 current[key]["tool_calls"] = count
+        if messages == "message" and {"id", "message_id", "time_created"} <= {
+                row["name"] for row in db.execute("PRAGMA table_info(part)")}:
+            for key in candidates:
+                session = current[key]
+                session["task"] = session["task"] or _first_prompt(db, key)
+                session["report"] = _last_reply(db, key)
     return {"sessions": current, "watermark": watermark, "version": _CACHE_VERSION}
 
 
@@ -194,7 +242,8 @@ def _emit(ctx, path, stat, result, state, cutoff):
         agg = {"tool": "opencode", "cwd": session["directory"] or "", "entrypoint": "opencode",
                "model": latest.get("model") or model, "effort": (model_data or {}).get("variant"),
                "started": iso_local(session["time_created"]), "updated": iso_local(session["time_updated"]),
-               "tool_calls": session["tool_calls"]}
+               "tool_calls": session["tool_calls"], "task": session.get("task", ""),
+               "report": session.get("report", "")}
         run = make_run(ctx, path, stat, agg, key, status, detail, title=title, parent_id=parent_id,
                        ended=iso_local(latest["completed"]) if latest.get("completed") else None)
         run.kind = "subagent" if parent else "session"

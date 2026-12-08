@@ -23,6 +23,10 @@ def iso_local(value=None):
     return local_time(value).isoformat(timespec="milliseconds")
 
 
+TASK_CAP = 2000
+REPORT_CAP = 2000
+
+
 def excerpt(value, limit):
     if not isinstance(value, str):
         return ""

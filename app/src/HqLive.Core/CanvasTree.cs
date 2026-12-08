@@ -54,7 +54,7 @@ public sealed record CanvasHandoff(string From, string To, DateTimeOffset? Launc
             duration = Math.Max(0, (long)(finish - start).TotalSeconds);
         return new(parent.DisplayTitle, child.DisplayTitle, child.StartedAt, child.EndedAt, duration,
             parent.Tool == "job" && child.Tool == "opencode" ? "Command" : "Brief sent",
-            Trim(child.TaskExcerpt, 500), Trim(child.ReportExcerpt, 1000),
+            Trim(child.TaskExcerpt, 2000), Trim(child.ReportExcerpt, 2000),
             child.Model ?? child.Models.LastOrDefault(), child.Tokens);
     }
 

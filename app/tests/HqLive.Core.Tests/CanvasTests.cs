@@ -196,7 +196,7 @@ public sealed class CanvasTests
         var parent = new Run { Id = "job", Title = "Start worker", Tool = "job", TaskExcerpt = "Parent data" };
         var child = new Run { Id = "run", Title = "Worker run", Tool = "opencode", Status = "done",
             StartedAt = Now.AddSeconds(-50), EndedAt = Now, Models = ["gemini-4-neon"], Tokens = new(Total: 42),
-            TaskExcerpt = new string('a', 501), ReportExcerpt = new string('b', 1001) };
+            TaskExcerpt = new string('a', 2001), ReportExcerpt = new string('b', 2001) };
         var handoff = CanvasHandoff.FromRuns(parent, child, Now);
         Assert.Equal("Start worker", handoff.From);
         Assert.Equal("Worker run", handoff.To);
@@ -204,8 +204,8 @@ public sealed class CanvasTests
         Assert.Equal(Now, handoff.FinishedAt);
         Assert.Equal(50, handoff.DurationSeconds);
         Assert.Equal("Command", handoff.BriefLabel);
-        Assert.Equal(new string('a', 500), handoff.Brief);
-        Assert.Equal(new string('b', 1000), handoff.Result);
+        Assert.Equal(new string('a', 2000), handoff.Brief);
+        Assert.Equal(new string('b', 2000), handoff.Result);
         Assert.Equal("gemini-4-neon", handoff.Model);
         Assert.Equal(42, handoff.Tokens.Total);
         handoff = CanvasHandoff.FromRuns(parent with { Tool = "claude" },

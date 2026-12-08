@@ -3,15 +3,19 @@ import re
 from ..models import tokens
 from ..source import SourceResult, add_usage, append_run, make_run, track_model, track_time
 from ..state import binary_open, json_record
-from ..util import excerpt, local_time, pid_alive, read_json
+from ..util import REPORT_CAP, TASK_CAP, excerpt, local_time, pid_alive, read_json
+from .claude_desktop import read_sessions
 
 _TYPES = ("assistant", "user", "attachment", "system", "custom-title", "agent-name")
 _ACTIVITY_TYPES = ("assistant", "user", "attachment")
-_PARSER_VERSION = 3  # Rebuild checkpoints to recover launch timestamps.
+_PARSER_VERSION = 4  # Rebuild checkpoints for 2000-char excerpts, start_session briefs, SendMessage.
+_FOLLOWUPS = 5
+_FOLLOWUP_CHARS = 300
 _LAUNCH_COMMANDS = (
     ("codex", re.compile(r"\bcodex-companion\b|\bcodex\s+(?:exec|e)\b")),
     ("opencode", re.compile(r"\bopencode\s+run\b")),
 )
+_SESSION_ID = re.compile(r"session_id:\s*(local_[0-9A-Za-z-]+)")
 _JSON_TOKENS = re.compile(rb'"(?:[^"\\]++|\\.)*+"|[\[\]{}:,]')
 _TAGS = {
     name: re.compile(r"<" + name + r"\s*>(.*?)</" + name + r"\s*>", re.DOTALL | re.IGNORECASE)
@@ -31,7 +35,22 @@ def _notification(agg, text, stamp):
     agent = values.get("task-id", "").strip().removeprefix("agent-")
     status = values.get("status", "").strip().lower()
     if agent and status in ("completed", "failed", "killed", "error"):
-        agg.setdefault("notifications", {})[agent] = [status, excerpt(values.get("result"), 1000), stamp]
+        agg.setdefault("notifications", {})[agent] = [status, excerpt(values.get("result"), REPORT_CAP), stamp]
+
+
+def _follow_up(agg, args, stamp):
+    target = args.get("to")
+    text = excerpt(args.get("summary") or args.get("message"), _FOLLOWUP_CHARS)
+    if isinstance(target, str) and text:
+        items = agg.setdefault("followups", {}).setdefault(target, [])
+        items.append([stamp, text])
+        del items[:-_FOLLOWUPS]
+
+
+def _result_text(content):
+    if isinstance(content, str):
+        return content
+    return " ".join(b.get("text", "") for b in content or [] if isinstance(b, dict))
 
 
 def _real_model(value):
@@ -64,7 +83,7 @@ def _assistant(agg, line, message, stamp):
     for block in message.get("content") or []:
         kind = block.get("type")
         if kind == "text":
-            agg["report"] = excerpt(block.get("text"), 1000)
+            agg["report"] = excerpt(block.get("text"), REPORT_CAP)
         elif kind == "tool_use":
             block_id = block.get("id")
             if block_id:
@@ -76,7 +95,14 @@ def _assistant(agg, line, message, stamp):
             name = block.get("name")
             if block_id and name == "Agent":
                 agg.setdefault("agent_tasks", {})[block_id] = excerpt(
-                    (block.get("input") or {}).get("prompt"), 500)
+                    (block.get("input") or {}).get("prompt"), TASK_CAP)
+            elif block_id and isinstance(name, str) and name.endswith("start_session"):
+                starts = agg.setdefault("starts", {})
+                starts[block_id] = excerpt((block.get("input") or {}).get("prompt"), TASK_CAP)
+                for stale in list(starts)[:-20]:
+                    del starts[stale]
+            elif name == "SendMessage" and stamp:
+                _follow_up(agg, block.get("input") or {}, stamp)
             if stamp and name in ("Bash", "PowerShell"):
                 command = (block.get("input") or {}).get("command")
                 if isinstance(command, str):
@@ -127,8 +153,15 @@ def _parse(agg, raw):
     elif kind == "user":
         origin = (line.get("origin") or {}).get("kind")
         content = (line.get("message") or {}).get("content")
+        if agg.get("starts") and isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    prompt = agg["starts"].pop(block.get("tool_use_id"), None)
+                    found = _SESSION_ID.search(_result_text(block.get("content")))
+                    if prompt is not None and found:
+                        agg.setdefault("spawned", {})[found[1]] = prompt
         if origin == "human" and "task" not in agg:
-            task = excerpt(_text(content), 500)
+            task = excerpt(_text(content), TASK_CAP)
             if task:
                 agg["task"] = task
         elif origin == "task-notification":
@@ -200,21 +233,77 @@ def collect(ctx):
         return SourceResult()
     result = SourceResult(status="ok")
     live = _live(ctx)
-    by_path = {}
+    scanned = []
     for pattern in ("*/*.jsonl", "*/*/subagents/agent-*.jsonl"):
         for path, stat in ctx.files(root.glob(pattern)):
             try:
                 agg = ctx.state.scan(path, stat, "claude", _parse, binary_open,
                                      parser_version=_PARSER_VERSION)
-                by_path[path] = _run(ctx, result, path, stat, agg, live, by_path)
+                scanned.append((path, stat, agg))
             except (OSError, ValueError, TypeError, AttributeError) as exc:
                 ctx.errors.append(f"claude file: {type(exc).__name__}")
+    spawned = {}
+    follow_ups = {}
+    for _, _, agg in scanned:
+        spawned.update(agg.get("spawned", {}))
+        for target, items in agg.get("followups", {}).items():
+            follow_ups.setdefault(target, []).extend(items)
+    for target, items in follow_ups.items():
+        items.sort()
+        del items[:-_FOLLOWUPS]
+    by_path = {}
+    for path, stat, agg in scanned:
+        try:
+            by_path[path] = _run(ctx, result, path, stat, agg, live, by_path, follow_ups)
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            ctx.errors.append(f"claude file: {type(exc).__name__}")
+    _link_desktop(ctx, result, spawned, follow_ups)
     for run in result.runs:
         run.children.sort()
     return result
 
 
-def _run(ctx, result, path, stat, agg, live, by_path):
+def _with_follow_ups(task, items):
+    """Append the last follow-ups to a task excerpt without exceeding TASK_CAP."""
+    items = list(items or [])
+    while items:
+        block = "".join(f"\n\n↪ follow-up ({local_time(stamp).strftime('%H:%M')}): {text}"
+                        for stamp, text in items)
+        room = TASK_CAP - len(block)
+        if room >= min(len(task), 200):
+            return task[:room] + block
+        items.pop(0)
+    return task
+
+
+def _link_desktop(ctx, result, spawned, follow_ups):
+    """Link Claude desktop side sessions to their parents and fill brief/report/follow-ups."""
+    try:
+        sessions, notes = read_sessions(ctx)
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        ctx.errors.append(f"claude desktop: {type(exc).__name__}")
+        return
+    machine = ctx.config.machine
+    runs = {run.id: run for run in result.runs if run.kind == "session"}
+    for local, meta in sessions.items():
+        run = runs.get(f"claude:{machine}:{meta['cli']}")
+        if run is None:
+            continue
+        parent_meta = sessions.get(meta.get("parent"))
+        parent = runs.get(f"claude:{machine}:{parent_meta['cli']}") if parent_meta else None
+        if parent is not None and parent is not run and run.parent_id is None:
+            run.parent_id = parent.id
+            if run.id not in parent.children:
+                parent.children.append(run.id)
+        if local in spawned:
+            run.task_excerpt = spawned[local]
+        if local in follow_ups:
+            run.task_excerpt = _with_follow_ups(run.task_excerpt, follow_ups[local])
+        if not run.report_excerpt:
+            run.report_excerpt = meta.get("report") or notes.get(local, "")
+
+
+def _run(ctx, result, path, stat, agg, live, by_path, follow_ups):
     parent_id = None
     parent = None
     notice = None
@@ -239,6 +328,9 @@ def _run(ctx, result, path, stat, agg, live, by_path):
         task = parent_data.get("agent_tasks", {}).get(meta.get("toolUseId"))
         if task is not None:
             agg = dict(agg, task=task)
+        followed = follow_ups.get(path.stem.removeprefix("agent-"))
+        if followed:
+            agg = dict(agg, task=_with_follow_ups(agg.get("task", ""), followed))
         if notice:
             agg = dict(agg, report=notice[1] or agg.get("report", ""))
             if notice[2]:

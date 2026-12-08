@@ -103,14 +103,14 @@ def test_claude_link_dedupe_and_notification(config, status, expected):
         amounts.get("output_tokens_details", {}).get("thinking_tokens", 0))
     assert main_run["project"] == "HQ"
     assert main_run["title"] == "a" * 80
-    assert main_run["task_excerpt"] == "a" * 500
+    assert main_run["task_excerpt"] == "a" * 600
     assert main_run["tool_calls"] == 1
     assert main_run["children"] == [child_id]
     assert sub["parent_id"] == parent_id
     assert sub["title"] == "Synthetic agent"
     assert (sub["status"], sub["status_detail"]) == (expected, status)
-    assert sub["task_excerpt"] == task[:500]
-    assert sub["report_excerpt"] == report[:1000]
+    assert sub["task_excerpt"] == task
+    assert sub["report_excerpt"] == report
 
 
 def test_claude_keeps_last_real_model_across_placeholder_messages(config):
@@ -335,7 +335,7 @@ def test_codex_cumulative_turns_and_excerpts(config, monkeypatch):
     run = by_id(current)[rid]
     assert run["status"] == "running"
     assert run["title"] == "Synthetic thread"
-    assert run["task_excerpt"] == "x" * 500
+    assert run["task_excerpt"] == "x" * 550
     assert run["tool_calls"] == 1
     assert run["tokens"] == tokens(140, 80, 40, 7, 25)
     assert current["limits"]["codex"]["primary"]["used_pct"] == 12
@@ -354,7 +354,7 @@ def test_codex_cumulative_turns_and_excerpts(config, monkeypatch):
     jsonl(rollout, [started, complete])
     run = by_id(collect_snapshot(config))[rid]
     assert run["status_detail"] == "end_turn"
-    assert run["report_excerpt"] == "z" * 1000
+    assert run["report_excerpt"] == "z" * 1500
 
 
 def test_codex_strips_companion_prefix_from_index_and_first_message_titles(config):
