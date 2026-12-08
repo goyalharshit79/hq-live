@@ -66,7 +66,8 @@ public sealed class CanvasTests
         Assert.True(energy < CanvasLayout.SettledEnergy, $"Energy was {energy}");
         var midpoint = (layout.Position("a") + layout.Position("b")) / 2;
         Assert.True(midpoint.Length() < 150, $"Roots should settle around origin; midpoint was {midpoint}");
-        Assert.InRange(Vector2.Distance(layout.Position("a"), layout.Position("a1")), 110, 195);
+        // Both clusters share one region now, so their repulsion stretches child links a little.
+        Assert.InRange(Vector2.Distance(layout.Position("a"), layout.Position("a1")), 110, 230);
         var position = layout.Position("a1");
         Assert.False(layout.Synchronize(nodes.ToArray()));
         Assert.Equal(position, layout.Position("a1"));
