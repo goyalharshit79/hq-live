@@ -4,14 +4,14 @@ This runbook lets any coding agent install, verify, repair, or uninstall **HQ Li
 
 ## 1. Clone and enter the checkout
 
-Clone the `public-edition` branch from the supplied repository URL into a user-writable local folder (never inside `%LOCALAPPDATA%\Programs\HQLivePublic` or the data folder) and verify the active branch:
+Clone the default `main` branch from the supplied repository URL into a user-writable local folder (never inside `%LOCALAPPDATA%\Programs\HQLivePublic` or the data folder) and verify the active branch:
 
 ```powershell
 $checkout = Join-Path $env:USERPROFILE 'src\hq-live'
-git clone --branch public-edition <REPO_URL> $checkout
+git clone --branch main <REPO_URL> $checkout
 Set-Location -LiteralPath $checkout
 $branch = (git branch --show-current).Trim()
-if ($branch -ne 'public-edition') { throw "Expected branch 'public-edition', got '$branch'" }
+if ($branch -ne 'main') { throw "Expected branch 'main', got '$branch'" }
 ```
 
 ## 2. Preflight prerequisites

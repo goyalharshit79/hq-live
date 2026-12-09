@@ -6,9 +6,9 @@ A native Windows x64 tray app and local Python collector for monitoring AI codin
 
 Paste this prompt into Claude Code, Codex, or another coding agent along with this repository's URL:
 
-> Set up HQ Live Public Edition for my Windows account from branch `public-edition` using this repository's AGENTS.md
+> Set up HQ Live Public Edition for my Windows account using this repository's AGENTS.md
 
-The agent will follow [`AGENTS.md`](AGENTS.md) to clone branch `public-edition`, verify prerequisites, install, and confirm a healthy collector heartbeat.
+The agent will follow [`AGENTS.md`](AGENTS.md) to clone the repository, verify prerequisites, install, and confirm a healthy collector heartbeat.
 
 ## One-command PowerShell install
 
