@@ -52,6 +52,15 @@ try {
     [IO.File]::WriteAllText($sentinelShortcut, 'keep-shortcut-sentinel')
     [IO.File]::WriteAllText($claudeSettings, (@{ statusLine = @{ type = 'command'; command = $existingStatusLineCmd } } | ConvertTo-Json))
 
+    # Seed a current transcript so this test also exercises the source gate.
+    $fixtureHome = Join-Path $smokeRoot 'fixture-claude'
+    $fixtureProject = Join-Path $fixtureHome 'projects\smoke'
+    New-Item -ItemType Directory -Path $fixtureProject,$dataDir -Force | Out-Null
+    $fixtureTranscript = @{ type = 'user'; timestamp = (Get-Date).ToString('o'); message = @{ content = 'smoke fixture' } }
+    [IO.File]::WriteAllText((Join-Path $fixtureProject 'smoke.jsonl'), (($fixtureTranscript | ConvertTo-Json -Compress) + [Environment]::NewLine))
+    $fixtureConfig = @{ claude_home = $fixtureHome; sources = @{ claude_desktop = $false; codex = $false; opencode = $false } }
+    [IO.File]::WriteAllText((Join-Path $dataDir 'config.json'), ($fixtureConfig | ConvertTo-Json))
+
     # 1. Source install into a path with spaces, with -EnableStatusLine (existing statusLine must survive).
     & $installScript -AppMode Source -PythonExe $PythonExe -DataDir $dataDir -EnableStatusLine -NoLaunch
 

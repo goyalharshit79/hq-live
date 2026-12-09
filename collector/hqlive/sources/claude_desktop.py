@@ -4,6 +4,7 @@ The app keeps one ``local_<uuid>.json`` per session under
 ``<claude_desktop_data>/<account>/claude-code-sessions/<org>/<workspace>/``. The files are
 large, so only a few small fields are kept and re-read when the file's mtime changes.
 """
+from ..config import session_files
 from ..util import REPORT_CAP, excerpt, read_json
 
 
@@ -30,9 +31,8 @@ def read_sessions(ctx):
         return {}, {}
     sessions = {}
     notes = {}
-    pattern = "*/claude-code-sessions/*/*/local_*.json"
     desktop_root = ctx.config.resolved_path("claude_desktop")
-    for path, _ in ctx.files(desktop_root.glob(pattern)):
+    for path, _ in ctx.files(session_files(desktop_root, "claude_desktop")):
         try:
             meta = ctx.state.cached(path, _read, None, mtime_only=True)
         except (OSError, ValueError, TypeError, AttributeError) as exc:

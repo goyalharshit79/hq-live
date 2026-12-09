@@ -41,15 +41,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 
 ## What it reads
 
-The collector discovers local tool data automatically using a single resolver (explicit `config.json` path -> environment variable -> standard user-profile path). Missing tools are a normal state and appear automatically if you install them later.
+HQ Live selects one location per source. It checks explicit `config.json` paths first, then tool environment variables, then known Windows defaults and package directories.
 
-| Source | Auto-discovery order | What is read |
-| --- | --- | --- |
-| **Claude Code CLI** | `config.json` -> `CLAUDE_CONFIG_DIR` -> `%USERPROFILE%\.claude` | `projects/*/*.jsonl`, `projects/*/*/subagents/agent-*.jsonl` + `.meta.json`, `sessions/*.json` |
-| **Claude Desktop** | `config.json` -> `%LOCALAPPDATA%\Claude-Data` | `*/claude-code-sessions/*/*/local_*.json` (side-session links/reports), `*/plan-usage-history.json` (quota) |
-| **Codex** | `config.json` -> `CODEX_HOME` -> `%USERPROFILE%\.codex` | `sessions/YYYY/MM/DD/rollout-*.jsonl*`, `session_index.jsonl`, and Claude companion task links (when Claude is enabled) |
-| **OpenCode** | `config.json` -> `XDG_DATA_HOME\opencode\opencode.db` -> `%USERPROFILE%\.local\share\opencode\opencode.db` | Read-only SQLite (`?mode=ro`) `session`, `message`, and `part` tables |
-| **Claude status line** *(optional)* | `<data_dir>\limits.json` | Passive reader for local Claude 5-hour / 7-day limit samples |
+| Source | Data and overrides |
+| --- | --- |
+| **Claude Code** | `CLAUDE_CONFIG_DIR` or `%USERPROFILE%\.claude`. Project and subagent JSONL provides transcripts. Live PID files supply activity hints. Override with `claude_home`. |
+| **Claude Desktop Code** | `%LOCALAPPDATA%\Claude-Data`, local/roaming Claude directories, and Claude MSIX data paths. Side-session JSON enriches matching Claude Code runs. Quota files supply optional limit readings. Override with `claude_desktop_data`. |
+| **Codex CLI and desktop** | `CODEX_HOME` or the shared Windows home `%USERPROFILE%\.codex`, with package paths checked for separate stores. Dated `sessions` and `archived_sessions` contain rollouts. `session_index.jsonl` provides titles. Override with `codex_home`. |
+| **OpenCode** | `OPENCODE_DB`, `XDG_DATA_HOME\opencode`, or `%USERPROFILE%\.local\share\opencode`. Reads SQLite in read-only mode and detects legacy JSON stores that need migration. Override with `opencode_db`. |
+| **Claude status line** *(optional)* | `<data_dir>\limits.json` supplies Claude quota readings. |
+
+The installer prints source status, path, count and newest timestamp. It exits **20** if it finds no usable source, finds an unreadable source, or sees first-pass source errors. Use `-AllowNoSources` to continue with warnings. The first pass also reports any found source that produced zero runs.
+
+Run `hqlive sources` (or `sources --json`) for candidate paths and decisions. Run `hqlive doctor --json` for selected sources and the last collector heartbeat. See [Find the user's agent data](AGENTS.md#find-the-users-agent-data) for the PowerShell commands and configuration.
+
+Ordinary ChatGPT conversations are account history. The Windows desktop app exposes no supported local chat transcript store for HQ Live. Eligible users can request an account export. The ChatGPT coding agent is Codex, whose local sessions are covered above. [ChatGPT history and data export](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data) ? [Windows desktop app and Codex home](https://learn.chatgpt.com/docs/windows/windows-app#share-config-auth-and-sessions-with-wsl)
 
 ## Where it writes
 

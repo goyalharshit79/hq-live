@@ -52,20 +52,21 @@ docs/
 python -m hqlive init    [--data DIR] [--json]   # create missing config.json, validate existing, probe sources
 python -m hqlive collect [--data DIR]            # single pass under shared writer lock -> agents.json + usage.sqlite
 python -m hqlive run     [--data DIR] [--once]   # continuous loop (or single pass)
-python -m hqlive doctor  [--data DIR] [--json]   # read-only health check (exit 0 healthy, 1 unhealthy)
+python -m hqlive doctor  [--data DIR] [--json]   # health check (exit 0 healthy, 1 unhealthy)
+python -m hqlive sources [--data DIR] [--json]   # source paths, counts, newest timestamps, and candidate decisions
 ```
 
 Default `--data` is `%LOCALAPPDATA%\HQLivePublic\data`. `collect` and `run` serialize writes per data directory via an OS file lock (`state/collector.lock`).
 
 ### 2.2 Source discovery and config
 
-One source resolver in `collector/hqlive/config.py` serves `init`, collection, and `doctor`:
+One source resolver in `collector/hqlive/config.py` serves `init`, collection, `doctor`, and `sources`.
 
 1. Explicit path in `config.json` (`claude_home`, `codex_home`, `opencode_db`, `claude_desktop_data`, or `sources.<name>.path`).
-2. Environment variable (`CLAUDE_CONFIG_DIR` for Claude, `CODEX_HOME` for Codex, `XDG_DATA_HOME\opencode\opencode.db` for OpenCode).
-3. Standard user-profile defaults (`%USERPROFILE%\.claude`, `%USERPROFILE%\.codex`, `%LOCALAPPDATA%\Claude-Data`, `%USERPROFILE%\.local\share\opencode\opencode.db`).
+2. Tool environment variables, including `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_DB`, and `XDG_DATA_HOME`. `init` records resolved paths, including environment-only locations needed by the scheduled task.
+3. Known user-profile, application-data, and Windows package locations, as listed in [AGENTS.md](AGENTS.md#find-the-users-agent-data).
 
-Each source is probed for actual inputs and classified as `available`, `absent`, `disabled`, or `unreadable`. Missing sources remain in automatic discovery so newly installed tools appear without reinstalling. Disabling `claude_desktop` gates both Desktop side-session enrichment and Desktop quota samples; disabling `claude` gates Codex companion job scanning.
+Source probes classify enabled inputs as `found`, `empty`, `not_installed`, or `unreadable`. A disabled input is reported as `disabled`. The installer uses exit 20 for discovery or first-pass source errors, with `-AllowNoSources` as an override. Disabling `claude_desktop` gates both Desktop side-session enrichment and Desktop quota samples; disabling `claude` gates Codex companion job scanning.
 
 ### 2.3 Incremental parsing and state
 
@@ -76,7 +77,7 @@ Each source is probed for actual inputs and classified as `available`, `absent`,
 ### 2.4 Sources
 
 - **Claude Code (`claude.py`, `claude_desktop.py`):** Main transcripts, `subagents/agent-*.jsonl` + `.meta.json`, live PID session sidecars (`sessions/<pid>.json`), task notifications, `SendMessage` follow-ups (last 5 appended within cap), and Claude Desktop `local_*.json` `spawnedFrom`/`lastTurnReport`/`sideSessionNotes` links. Usage deduped by `message.id`.
-- **Codex (`codex.py`):** Rollout JSONL (and `.jsonl.zst` when `compression.zstd` is available), `session_index.jsonl`, cumulative `token_count` daily deltas, rollout `rate_limits`, and Claude Codex companion links (`plugins/data/codex-openai-codex/state/*/jobs/task-*.json`).
+- **Codex (`codex.py`):** Active and archived rollout JSONL (and `.jsonl.zst` when `compression.zstd` is available), `session_index.jsonl`, cumulative `token_count` daily deltas, rollout `rate_limits`, and Claude Codex companion links (`plugins/data/codex-openai-codex/state/*/jobs/task-*.json`).
 - **OpenCode (`opencode.py`):** Strictly read-only SQLite (`?mode=ro`) with incremental message watermark, native `session.parent_id` linking, tool-call counts, and first-prompt / last-reply excerpt extraction.
 - **Limits (`limits.py`):** Passive merge of `<data>/limits.json` (optional status line) and Claude Desktop `plan-usage-history.json`, selecting the newest sample independently per window (`five_hour`, `seven_day`).
 - **Projects (`projects.py`):** Derived from normalized `cwd` basename, with Claude Desktop `Claude-Data/.../scratch-workspaces/...` mapped to `scratch`.

@@ -15,6 +15,7 @@ from .config import (
     default_config_dict,
     default_data_dir,
     expand_path,
+    probe_source,
     probe_sources,
 )
 from .logsetup import log_exception, setup
@@ -93,6 +94,7 @@ def collect(config, state=None, logger=None):
         runs, usage, statuses, limit_data, parse_errors, skipped, damaged = [], [], {}, {}, {}, 0, 0
         launch_times = {}
         launches = {}
+        desktop_matches = 0
         for name, source in _SOURCES:
             source_started = perf_counter()
             error_count = len(ctx.errors)
@@ -114,6 +116,8 @@ def collect(config, state=None, logger=None):
                 statuses[name] = f"error: {ctx.errors[error_count]}"
             if result.limits:
                 limit_data["claude" if name == "limits" else name] = result.limits
+            if name == "claude":
+                desktop_matches = result.extra.get("desktop_matches", 0)
             if name in ("claude", "codex"):
                 parse_errors[name] = result.extra.get("parse_errors", 0)
                 if parse_errors[name]:
@@ -146,7 +150,7 @@ def collect(config, state=None, logger=None):
             "sources": statuses, "errors": list(dict.fromkeys(ctx.errors)), "skipped_zst": skipped,
             "damaged_zst": damaged, "parse_errors": parse_errors,
             "run_counts": dict(sorted(Counter(run.tool for run in runs).items())),
-            "source_ms": source_ms,
+            "source_ms": source_ms, "desktop_matches": desktop_matches,
         }
         result = snapshot.build(config.machine, now, runs, state.store_cache.totals, limit_data, heartbeat)
         # The heartbeat must be complete before the atomic snapshot write.
@@ -210,6 +214,12 @@ def init_data(data=None, *, as_json=False):
         return 1
 
     sources = probe_sources(config)
+    settings = read_json(config_path, {})
+    discovered = {name: {key: sources[name][key] for key in ("path", "origin")}
+                  for name in SOURCE_NAMES if sources[name]["status"] != "disabled"}
+    if settings.get("discovered_paths") != discovered:
+        settings["discovered_paths"] = discovered
+        atomic_json(config_path, settings, indent=2)
     payload = {
         "ok": True,
         "version": __version__,
@@ -225,9 +235,29 @@ def init_data(data=None, *, as_json=False):
         print(f"HQ Live {__version__} ({config.machine})")
         print(f"Data folder: {config.data}")
         print(f"Config: {action} {config_path}")
-        for name, info in sources.items():
-            detail = f" ({info['detail']})" if info["detail"] and info["detail"] != "ok" else ""
-            print(f"  {name}: {info['status']}{detail} | {info['path']}")
+        _print_sources(sources)
+    return 0
+
+
+def _print_sources(sources, *, candidates=False):
+    print(f"{'Source':<16} {'Status':<15} {'Sessions':>8}  {'Newest':<30} Path")
+    for name, info in sources.items():
+        print(f"{name:<16} {info['status']:<15} {info['session_count']:>8}  "
+              f"{info['newest_at'] or '-':<30} {info['path']}")
+        if info["status"] != "found" or name == "claude_desktop":
+            print(f"  {info['detail']}. {info.get('hint', '')}".rstrip())
+        if candidates:
+            for item in info.get("candidates", []):
+                print(f"  {item['origin']} | {item['status']} ({item['session_count']}) | {item['path']}")
+                print(f"    {item['decision']}. {item['detail']}.")
+
+
+def list_sources(config, *, as_json=False):
+    sources = {name: probe_source(config, name) for name in SOURCE_NAMES}
+    if as_json:
+        print(json.dumps({"sources": sources}, ensure_ascii=True, indent=2))
+    else:
+        _print_sources(sources, candidates=True)
     return 0
 
 
@@ -257,7 +287,7 @@ def _check_database_readonly(db_path: Path):
     return {"path": str(db_path), "status": "ok", "tables": tables}, []
 
 
-def doctor(data=None, *, as_json=False):
+def doctor(data=None, *, as_json=False, collection_only=False):
     now = local_time()
     data_path = default_data_dir() if data is None else expand_path(data)
     config_path = data_path / "config.json"
@@ -276,18 +306,13 @@ def doctor(data=None, *, as_json=False):
     else:
         config = Config(data_path)
 
-    sources = probe_sources(config)
-    for name in SOURCE_NAMES:
-        info = sources[name]
-        if info["status"] == "unreadable":
-            diagnostics.append(
-                f"Enabled source '{name}' is unreadable ({info['detail']}): {info['path']}. "
-                f"Fix permissions/path or disable '{name}' in config.json."
-            )
-    if sources["statusline"]["status"] == "unreadable":
-        diagnostics.append(
-            f"Statusline file is unreadable ({sources['statusline']['detail']}): {sources['statusline']['path']}"
-        )
+    sources = {}
+    if not collection_only:
+        sources = probe_sources(config)
+        for name, info in sources.items():
+            if info["status"] == "unreadable":
+                diagnostics.append(f"Enabled source '{name}' is unreadable ({info['detail']}): "
+                                   f"{info['path']}. {info.get('hint', '')}".rstrip())
 
     snapshot_path = data_path / "agents.json"
     stale_after_s = max(config.collect_interval_s * 3, 30)
@@ -338,6 +363,9 @@ def doctor(data=None, *, as_json=False):
                         "errors": safe_errors,
                         "run_counts": hb.get("run_counts") if isinstance(hb.get("run_counts"), dict) else {},
                         "pass_ms": hb.get("pass_ms"),
+                        "desktop_matches": hb.get("desktop_matches", 0),
+                        "skipped_zst": hb.get("skipped_zst", 0),
+                        "damaged_zst": hb.get("damaged_zst", 0),
                     }
                     if age_s > stale_after_s:
                         snap_info["status"] = "stale"
@@ -350,9 +378,9 @@ def doctor(data=None, *, as_json=False):
                         diagnostics.append(f"Heartbeat timestamp is in the future ({age_s:.0f}s).")
                     else:
                         snap_info["status"] = "ok"
-                    if safe_errors:
+                    if safe_errors and not collection_only:
                         diagnostics.append(f"Collector reported errors: {'; '.join(safe_errors)}")
-                    for src_name, src_status in hb_sources.items():
+                    for src_name, src_status in ({} if collection_only else hb_sources).items():
                         if (isinstance(src_status, str) and src_status.startswith("error:")
                                 and config.source_enabled(src_name)):
                             msg = f"Source '{src_name}' failed during last pass ({src_status})."
@@ -371,6 +399,7 @@ def doctor(data=None, *, as_json=False):
         "version": __version__,
         "machine": config.machine,
         "data": str(config.data),
+        "history_days": config.history_days,
         "checked_at": now.isoformat(timespec="milliseconds"),
         "config": {"path": str(config_path), "status": config_status},
         "sources": sources,
@@ -384,9 +413,8 @@ def doctor(data=None, *, as_json=False):
         print(f"HQ Live {__version__} ({config.machine}) - {'OK' if ok else 'UNHEALTHY'}")
         print(f"Data folder: {config.data}")
         print(f"Config: {config_status} | {config_path}")
-        for name, info in sources.items():
-            detail = f" ({info['detail']})" if info["detail"] and info["detail"] != "ok" else ""
-            print(f"  {name}: {info['status']}{detail} | {info['path']}")
+        if sources:
+            _print_sources(sources)
         print(f"Snapshot: {snap_info['status']} | last_pass={snap_info['last_pass'] or 'absent'}"
               + (f" ({snap_info['age_s']}s ago)" if snap_info["age_s"] is not None else ""))
         print(f"Database: {db_info['status']} | {db_info['path']}")
@@ -402,20 +430,25 @@ def doctor(data=None, *, as_json=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="hqlive")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("init", "collect", "run", "doctor"):
+    for name in ("init", "collect", "run", "doctor", "sources"):
         command = commands.add_parser(name)
         command.add_argument("--data", type=Path)
         if name == "run":
             command.add_argument("--once", action="store_true")
-        if name in ("init", "doctor"):
+        if name == "doctor":
+            command.add_argument("--collection-only", action="store_true",
+                                 help="check snapshot and database health without probing source files")
+        if name in ("init", "doctor", "sources"):
             command.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)
     try:
         if args.command == "init":
             return init_data(args.data, as_json=args.as_json)
         if args.command == "doctor":
-            return doctor(args.data, as_json=args.as_json)
+            return doctor(args.data, as_json=args.as_json, collection_only=args.collection_only)
         config = Config.load(args.data)
+        if args.command == "sources":
+            return list_sources(config, as_json=args.as_json)
         if args.command == "run":
             return _run(config, args.once)
         heartbeat, elapsed = collect(config)

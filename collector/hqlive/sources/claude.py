@@ -1,6 +1,7 @@
 import os
 import re
 
+from ..config import session_files
 from ..models import tokens
 from ..source import SourceResult, add_usage, append_run, make_run, track_model, track_time
 from ..state import binary_open, json_record
@@ -232,7 +233,8 @@ def _status(ctx, stat, agg, live, notice):
 def collect(ctx):
     if not ctx.config.source_enabled("claude"):
         return SourceResult(status="disabled")
-    root = ctx.config.resolved_path("claude") / "projects"
+    home = ctx.config.resolved_path("claude")
+    root = home / "projects"
     try:
         with os.scandir(root):
             pass
@@ -241,14 +243,13 @@ def collect(ctx):
     result = SourceResult(status="ok")
     live = _live(ctx)
     scanned = []
-    for pattern in ("*/*.jsonl", "*/*/subagents/agent-*.jsonl"):
-        for path, stat in ctx.files(root.glob(pattern)):
-            try:
-                agg = ctx.state.scan(path, stat, "claude", _parse, binary_open,
-                                     parser_version=_PARSER_VERSION)
-                scanned.append((path, stat, agg))
-            except (OSError, ValueError, TypeError, AttributeError) as exc:
-                ctx.errors.append(f"claude file: {type(exc).__name__}")
+    for path, stat in ctx.files(session_files(home, "claude")):
+        try:
+            agg = ctx.state.scan(path, stat, "claude", _parse, binary_open,
+                                 parser_version=_PARSER_VERSION)
+            scanned.append((path, stat, agg))
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            ctx.errors.append(f"claude file: {type(exc).__name__}")
     spawned = {}
     follow_ups = {}
     for _, _, agg in scanned:
@@ -293,10 +294,12 @@ def _link_desktop(ctx, result, spawned, follow_ups):
         return
     machine = ctx.config.machine
     runs = {run.id: run for run in result.runs if run.kind == "session"}
+    matches = 0
     for local, meta in sessions.items():
         run = runs.get(f"claude:{machine}:{meta['cli']}")
         if run is None:
             continue
+        matches += 1
         parent_meta = sessions.get(meta.get("parent"))
         parent = runs.get(f"claude:{machine}:{parent_meta['cli']}") if parent_meta else None
         if parent is not None and parent is not run and run.parent_id is None:
@@ -309,6 +312,7 @@ def _link_desktop(ctx, result, spawned, follow_ups):
             run.task_excerpt = _with_follow_ups(run.task_excerpt, follow_ups[local])
         if not run.report_excerpt:
             run.report_excerpt = meta.get("report") or notes.get(local, "")
+    result.extra["desktop_matches"] = matches
 
 
 def _run(ctx, result, path, stat, agg, live, by_path, follow_ups):

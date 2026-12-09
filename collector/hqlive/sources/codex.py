@@ -2,19 +2,14 @@ import os
 import re
 from logging import getLogger
 
+from ..config import CODEX_ROLLOUT_ID, session_files, zstd
 from ..logsetup import log_exception
 from ..models import TOKEN_FIELDS, tokens
 from ..source import SourceResult, add_usage, append_run, make_run, track_model, track_time
 from ..state import binary_open, json_record
 from ..util import REPORT_CAP, TASK_CAP, excerpt, iso_local, local_time, read_json
 
-try:
-    from compression import zstd
-except ImportError:
-    zstd = None
-
 _CALLS = ("function_call", "custom_tool_call", "local_shell_call")
-_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE)
 _COMPANION_PREFIX = "Codex Companion Task:"
 _TASK_WRAPPER = re.compile(r"^\s*<task>|</task>\s*$")
 _PARSER_VERSION = 2  # Rebuild aggregates to capture item_completed user messages.
@@ -171,9 +166,8 @@ def collect(ctx):
     if not ctx.config.source_enabled("codex"):
         return SourceResult(status="disabled")
     home = ctx.config.resolved_path("codex")
-    root = home / "sessions"
     try:
-        with os.scandir(root):
+        with os.scandir(home):
             pass
     except FileNotFoundError:
         return SourceResult()
@@ -194,7 +188,8 @@ def collect(ctx):
         ctx.errors.append(f"codex index: {type(exc).__name__}")
     launches = _companion_jobs(ctx)
     latest = None
-    for path, stat in ctx.files(root.glob("*/*/*/rollout-*.jsonl*"), include_old=True):
+    seen = set()
+    for path, stat in ctx.files(session_files(home, "codex"), include_old=True):
         compressed = path.name.endswith(".jsonl.zst")
         if compressed and zstd is None:
             result.extra["skipped_zst"] += 1
@@ -215,8 +210,11 @@ def collect(ctx):
                                  parser_version=_PARSER_VERSION)
             native = agg.get("id")
             if not native:
-                match = _UUID.search(path.name.removesuffix(".zst").removesuffix(".jsonl"))
-                native = match[0] if match else path.stem
+                match = CODEX_ROLLOUT_ID.search(path.name.removesuffix(".zst").removesuffix(".jsonl"))
+                native = match[0] if match else path.name.removesuffix(".zst").removesuffix(".jsonl")
+            if native in seen:
+                continue
+            seen.add(native)
             detail = agg.get("turn_status", "idle")
             status = "done"
             if agg.get("open_turns"):
