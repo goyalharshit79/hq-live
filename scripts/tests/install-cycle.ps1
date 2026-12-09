@@ -89,7 +89,7 @@ function Test-Doctor([string]$ExpectedData) {
     Assert-True ($doctor.ok -and $doctor.database.status -eq 'ok') 'Doctor or SQLite unhealthy.'
     $counts = $doctor.snapshot.heartbeat.run_counts
     foreach ($source in @('claude', 'codex', 'opencode')) {
-        Assert-True ($doctor.sources.$source.status -eq 'available' -and $counts.$source -gt 0) "No collected runs from $source."
+        Assert-True ($doctor.sources.$source.status -eq 'found' -and $counts.$source -gt 0) "No collected runs from $source."
     }
     if (-not $taskDisabled) {
         Assert-True ((Get-PublicTask).State -eq 'Running') 'The installed collector task is not running.'
