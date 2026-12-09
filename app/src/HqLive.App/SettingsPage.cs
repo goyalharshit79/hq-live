@@ -44,10 +44,7 @@ internal sealed partial class MainWindow
     private static string InstalledPythonExe()
     {
         if (ReadInstallManifest().PythonExe is { Length: > 0 } python) return python;
-        string? localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrWhiteSpace(localAppData))
-            localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "";
-        return Path.Combine(localAppData, "Programs", "HQLivePublic", ".venv", "Scripts", "python.exe");
+        return Path.Combine(AppSettings.LocalAppDataFolder, "Programs", "HQLivePublic", ".venv", "Scripts", "python.exe");
     }
 
     private string DiagnosticsCommand =>

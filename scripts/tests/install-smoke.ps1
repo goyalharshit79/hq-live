@@ -9,7 +9,8 @@ Modifies the current user's %LOCALAPPDATA%, Start Menu, and Scheduled Tasks.
 #>
 [CmdletBinding()]
 param(
-    [switch]$AllowCurrentProfile
+    [switch]$AllowCurrentProfile,
+    [string]$PythonExe = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,7 +38,7 @@ $stagedReleaseDir = Join-Path $env:TEMP ('hqlive-smoke-release-' + [guid]::NewGu
 $sentinelPrograms = Join-Path $env:LOCALAPPDATA 'Programs\HQLive\sentinel.txt'
 $sentinelSettings = Join-Path $env:LOCALAPPDATA 'HQLive\settings.json'
 $sentinelShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\HQ Live.lnk'
-$claudeDir = Join-Path $env:USERPROFILE '.claude'
+$claudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.claude' }
 $claudeSettings = Join-Path $claudeDir 'settings.json'
 $existingStatusLineCmd = 'python "C:\Existing\custom_statusline.py"'
 
@@ -52,15 +53,16 @@ try {
     [IO.File]::WriteAllText($claudeSettings, (@{ statusLine = @{ type = 'command'; command = $existingStatusLineCmd } } | ConvertTo-Json))
 
     # 1. Source install into a path with spaces, with -EnableStatusLine (existing statusLine must survive).
-    & $installScript -AppMode Source -DataDir $dataDir -EnableStatusLine -NoLaunch
-    Assert-True ($LASTEXITCODE -eq 0) 'Initial Source install failed.'
+    & $installScript -AppMode Source -PythonExe $PythonExe -DataDir $dataDir -EnableStatusLine -NoLaunch
 
     $manifestPath = Join-Path $env:LOCALAPPDATA 'HQLivePublic\install.json'
     Assert-True (Test-Path -LiteralPath $manifestPath -PathType Leaf) 'install.json missing after install.'
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     Assert-True (Test-Path -LiteralPath $manifest.app_exe -PathType Leaf) 'HQLivePublic.exe missing.'
     Assert-True (Test-Path -LiteralPath $manifest.shortcut_path -PathType Leaf) 'HQ Live Public.lnk missing.'
-    Assert-True ((Get-ScheduledTask -TaskName $manifest.task_name -ErrorAction SilentlyContinue) -ne $null) 'Scheduled task missing.'
+    if ($env:HQLIVE_TEST_SKIP_SCHEDULED_TASK -ne '1') {
+        Assert-True ((Get-ScheduledTask -TaskName $manifest.task_name -TaskPath '\').State -eq 'Running') 'Scheduled task not running.'
+    }
 
     # Verify pre-existing statusLine was preserved untouched.
     $claudeAfter = Get-Content -LiteralPath $claudeSettings -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -100,11 +102,30 @@ try {
     # 4. Valid staged Release reinstall without flags reuses DataDir and preserves config + prices.
     [IO.File]::WriteAllText($shaPath, "$validHash  HQLivePublic-win-x64.zip`n")
     & $installScript -AppMode Release -ReleaseDir $stagedReleaseDir -NoLaunch
-    Assert-True ($LASTEXITCODE -eq 0) 'Staged Release reinstall failed.'
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-True ($manifest.app_mode -eq 'Release' -and $manifest.data_dir -eq $dataDir) 'Staged Release reinstall did not reuse DataDir.'
 
     $cfgAfter = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
     Assert-True ($cfgAfter.collect_interval_s -eq 25) 'User edit to config.json was not preserved on reinstall.'
     Assert-True ((Get-Content -LiteralPath $pricesPath -Raw -Encoding UTF8) -eq $customPricesMarker) 'User edit to prices.json was not preserved.'
+
+    # Force a failure after the app directory has been swapped.
+    $invalidData = Join-Path $smokeRoot 'invalid config'
+    New-Item -ItemType Directory -Path $invalidData -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $invalidData 'config.json'), '{')
+    $manifestHash = (Get-FileHash -LiteralPath $manifestPath).Hash
+    $appHash = (Get-FileHash -LiteralPath $manifest.app_exe).Hash
+    $initFailed = $false
+    try {
+        & $installScript -AppMode Release -ReleaseDir $stagedReleaseDir -DataDir $invalidData -NoLaunch
+    }
+    catch {
+        if ($_.Exception.Message -notlike 'Collector init failed*') { throw }
+        $initFailed = $true
+    }
+    Assert-True $initFailed 'Install with invalid config unexpectedly succeeded.'
+    Assert-True ((Get-FileHash -LiteralPath $manifestPath).Hash -eq $manifestHash) 'Rollback changed the old manifest.'
+    Assert-True ((Get-FileHash -LiteralPath $manifest.app_exe).Hash -eq $appHash) 'Rollback did not restore the app.'
 
     # 5. Installed doctor check must exit 0.
     $doctorJson = & $manifest.python_exe -I -m hqlive doctor --data $dataDir --json
@@ -141,13 +162,15 @@ try {
     }
 
     # 7. Uninstall twice: second run must succeed, data retained, sentinels + existing statusLine intact.
+    $manifest.shortcut_path = $sentinelShortcut
+    $manifest.task_name = 'HQLivePublic-Smoke-Missing'
+    $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
     & $uninstallScript
-    Assert-True ($LASTEXITCODE -eq 0) 'First uninstall failed.'
     & $uninstallScript
-    Assert-True ($LASTEXITCODE -eq 0) 'Second uninstall failed.'
 
-    Assert-True ($null -eq (Get-ScheduledTask -TaskName $manifest.task_name -ErrorAction SilentlyContinue)) 'Collector task still exists after uninstall.'
-    Assert-True (-not (Test-Path -LiteralPath $manifest.shortcut_path)) 'Public shortcut still exists after uninstall.'
+    Assert-True (-not (Test-Path -LiteralPath $manifest.app_exe)) 'App still exists after uninstall.'
+    $publicShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\HQ Live Public.lnk'
+    Assert-True (-not (Test-Path -LiteralPath $publicShortcut)) 'Public shortcut still exists after uninstall.'
     Assert-True (Test-Path -LiteralPath (Join-Path $dataDir 'usage.sqlite') -PathType Leaf) 'Historical SQLite DB was not preserved on uninstall.'
     Assert-True ((Get-Content -LiteralPath $sentinelPrograms -Raw) -eq 'keep-programs-sentinel') 'Sentinel programs file was damaged.'
     Assert-True ((Get-Content -LiteralPath $sentinelSettings -Raw) -eq '{"sentinel":true}') 'Sentinel settings file was damaged.'

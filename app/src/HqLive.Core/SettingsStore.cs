@@ -16,16 +16,18 @@ public sealed record AppSettings
     public static string DefaultDataFolder => System.IO.Path.Combine(
         DefaultAppDataFolder, "data");
 
-    public static string DefaultAppDataFolder
+    public static string LocalAppDataFolder
     {
         get
         {
-            string? localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (string.IsNullOrWhiteSpace(localAppData))
-                localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "";
-            return System.IO.Path.Combine(localAppData, "HQLivePublic");
+            string? localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            return localAppData is not null && System.IO.Path.IsPathFullyQualified(localAppData)
+                ? localAppData
+                : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         }
     }
+
+    public static string DefaultAppDataFolder => System.IO.Path.Combine(LocalAppDataFolder, "HQLivePublic");
 
     public int RefreshIntervalSeconds { get; init; } = 15;
     public string DataFolder { get; init; } = DefaultDataFolder;

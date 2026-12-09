@@ -49,6 +49,8 @@ def _prompt_text(rows):
     texts = []
     for row in rows:
         part = json.loads(row[0])
+        if not isinstance(part, dict):
+            continue
         text = part.get("text")
         if part.get("type") != "text" or not isinstance(text, str) or text.startswith("Called the "):
             continue
@@ -66,7 +68,8 @@ def _first_prompt(db, session_id):
     if not row:
         return ""
     return _prompt_text(db.execute(
-        "SELECT data FROM part WHERE message_id = ? ORDER BY time_created, id", (row[0],)).fetchall())
+        "SELECT data FROM part WHERE message_id = ? AND json_valid(data) ORDER BY time_created, id",
+        (row[0],)).fetchall())
 
 
 def _last_reply(db, session_id):

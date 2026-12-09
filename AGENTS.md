@@ -21,7 +21,7 @@ Verify the machine meets the requirements before running the installer:
 ```powershell
 # 1. Windows x64, build 17763+ (Windows 10 1809 or newer)
 [Environment]::Is64BitOperatingSystem
-$env:PROCESSOR_ARCHITECTURE
+[Runtime.InteropServices.RuntimeInformation]::OSArchitecture
 [Environment]::OSVersion.Version.Build
 
 # 2. Python 3.12+ with venv and pythonw.exe (3.14+ adds zstd support for compressed Codex rollouts)

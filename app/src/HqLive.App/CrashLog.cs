@@ -19,11 +19,9 @@ internal static class CrashLog
             else if (error is not null) entry.AppendLine(error.ToString());
             byte[] bytes = Encoding.UTF8.GetBytes(entry.ToString());
 
-            string? localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (!Path.IsPathFullyQualified(localAppData)) localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
-            if (localAppData is null || !Path.IsPathFullyQualified(localAppData))
-                throw new IOException("The LocalAppData folder is unavailable.");
-            string folder = Path.Combine(localAppData, "HQLivePublic", "logs");
+            string appData = HqLive.Core.AppSettings.DefaultAppDataFolder;
+            if (!Path.IsPathFullyQualified(appData)) throw new IOException("The LocalAppData folder is unavailable.");
+            string folder = Path.Combine(appData, "logs");
             string path = Path.Combine(folder, "app.log");
             Directory.CreateDirectory(folder);
             Mutex? mutex = null;

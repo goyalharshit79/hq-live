@@ -170,6 +170,10 @@ def build_opencode(path, now):
 def test_opencode_task_and_report(config):
     now = int(local_time().timestamp() * 1000)
     build_opencode(config.opencode_db, now)
+    with sqlite3.connect(config.opencode_db) as db:
+        db.execute("INSERT INTO part VALUES ('bad', 'msg0', 'top', ?, ?, '{')", (now, now))
+        db.execute("INSERT INTO part VALUES ('null', 'msg0', 'top', ?, ?, 'null')", (now, now))
+    db.close()
     for _ in range(2):
         runs = by_id(collect_snapshot(config))
         top, kid = runs["opencode:local:top"], runs["opencode:local:kid"]

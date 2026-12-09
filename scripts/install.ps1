@@ -28,6 +28,8 @@ $startMenuPrograms = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Progra
 $shortcutPath = Join-Path $startMenuPrograms 'HQ Live Public.lnk'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $runValueName = 'HQLivePublic'
+$skipTaskForTest = $env:HQLIVE_TEST_SKIP_SCHEDULED_TASK -eq '1'
+$skipStartupForTest = $env:HQLIVE_TEST_SKIP_STARTUP_REGISTRY -eq '1'
 
 function Read-JsonFile {
     param([string]$Path)
@@ -124,7 +126,7 @@ pyw = os.path.join(os.path.dirname(exe), "pythonw.exe")
 print(json.dumps({"exe": exe, "ver": list(sys.version_info[:3]), "has_pyw": os.path.isfile(pyw)}))
 '@
     try {
-        $outputLines = @($probeCode | & $Command @PrefixArgs - 2>$null)
+        $outputLines = @($probeCode | & $Command @PrefixArgs -I - 2>$null)
         if ($LASTEXITCODE -ne 0 -or $outputLines.Count -eq 0) {
             return $null
         }
@@ -171,7 +173,7 @@ except Exception:
     pass
 '@
     try {
-        $lines = @($readerCode | & $PythonExe - $SnapshotPath 2>$null)
+        $lines = @($readerCode | & $PythonExe -I - $SnapshotPath 2>$null)
         if ($LASTEXITCODE -eq 0 -and $lines.Count -gt 0) {
             $last = [string]($lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 1)
             if (-not [string]::IsNullOrWhiteSpace($last)) {
@@ -319,13 +321,13 @@ function Fetch-ReleaseAssets {
     $baseUrl = "https://github.com/$RepoSlug/releases/download/v$Version"
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     try {
-        Invoke-WebRequest -Uri "$baseUrl/$zipName" -OutFile $zipPath -UseBasicParsing | Out-Null
+        Invoke-WebRequest -Uri "$baseUrl/$zipName" -OutFile $zipPath -UseBasicParsing -TimeoutSec 20 | Out-Null
     }
     catch {
         return [pscustomobject]@{ Available = $false; Reason = $_.Exception.Message; ZipPath = $null; ShaPath = $null }
     }
     try {
-        Invoke-WebRequest -Uri "$baseUrl/$shaName" -OutFile $shaPath -UseBasicParsing | Out-Null
+        Invoke-WebRequest -Uri "$baseUrl/$shaName" -OutFile $shaPath -UseBasicParsing -TimeoutSec 20 | Out-Null
     }
     catch {
         throw "Downloaded release ZIP for v$Version, but required SHA-256 digest '$shaName' could not be downloaded: $($_.Exception.Message)"
@@ -369,14 +371,14 @@ function Stop-OwnedProcesses {
     )
     $exeNorm = $ExpectedExe.TrimEnd('\', '/')
     $venvNorm = $ExpectedVenvDir.TrimEnd('\', '/') + '\'
-    $procs = Get-CimInstance Win32_Process -Filter "Name='HQLivePublic.exe' OR Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue
+    $procs = Get-Process -Name HQLivePublic, pythonw, python -ErrorAction SilentlyContinue
     foreach ($proc in $procs) {
-        $path = $proc.ExecutablePath
+        $path = $proc.Path
         if ([string]::IsNullOrWhiteSpace($path)) { continue }
         $isOurApp = $path.Equals($exeNorm, [StringComparison]::OrdinalIgnoreCase)
         $isOurVenv = $path.StartsWith($venvNorm, [StringComparison]::OrdinalIgnoreCase)
         if ($isOurApp -or $isOurVenv) {
-            Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+            Stop-Process -InputObject $proc -Force -ErrorAction SilentlyContinue
         }
     }
 }
@@ -404,7 +406,7 @@ function Register-CollectorTask {
             -AllowStartIfOnBatteries `
             -DontStopIfGoingOnBatteries `
             -MultipleInstances IgnoreNew
-        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+        Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
     }
     catch {
         Write-Warning "Register-ScheduledTask failed ($($_.Exception.Message)); falling back to schtasks XML."
@@ -528,7 +530,7 @@ if (-not $PSBoundParameters.ContainsKey('EnableStatusLine') -and $prior -and $pr
 $recordedBasePython = if ($prior -and -not [string]::IsNullOrWhiteSpace($prior.base_python)) { [string]$prior.base_python } else { '' }
 
 # --- 2. Preflight checks (before touching any running public installation) ---
-if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
+if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
     throw 'HQ Live Public Edition requires 64-bit Windows (x64).'
 }
 $osBuild = [Environment]::OSVersion.Version.Build
@@ -556,11 +558,15 @@ Test-WritableDirectory -DirectoryPath $startMenuPrograms
 
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $taskName = "HQLivePublic-Collector-$sid"
-try {
-    $null = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-}
-catch {
-    throw "Windows Task Scheduler access is unavailable: $($_.Exception.Message)"
+if (-not $skipTaskForTest) {
+    try {
+        $null = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
+    }
+    catch {
+        if ($_.CategoryInfo.Category -ne 'ObjectNotFound') {
+            throw "Windows Task Scheduler access is unavailable: $($_.Exception.Message)"
+        }
+    }
 }
 
 $basePython = Resolve-PythonInterpreter -Requested $PythonExe -Recorded $recordedBasePython
@@ -583,13 +589,16 @@ $downloadTemp = Join-Path $env:TEMP "hqlivepublic-stage-$stagingId"
 $backupRoot = Join-Path $programsRoot ".HQLivePublic-backup-$stagingId"
 $effectiveMode = $AppMode
 $swapped = $false
+$backedUp = $false
+$taskStopped = $false
 $taskRegistered = $false
 $settingsUpdated = $false
 $priorSettingsExisted = Test-Path -LiteralPath $settingsPath -PathType Leaf
 $priorSettingsBytes = if ($priorSettingsExisted) { [IO.File]::ReadAllBytes($settingsPath) } else { $null }
 $hadShortcutBefore = Test-Path -LiteralPath $shortcutPath -PathType Leaf
 $shortcutCreated = $false
-$hadRunValueBefore = (Test-Path -LiteralPath $runKey) -and ((Get-Item -LiteralPath $runKey).GetValueNames() -contains $runValueName)
+$hadRunValueBefore = -not $skipStartupForTest -and (Test-Path -LiteralPath $runKey) -and
+    ((Get-Item -LiteralPath $runKey).GetValueNames() -contains $runValueName)
 $priorRunValue = if ($hadRunValueBefore) { (Get-ItemProperty -LiteralPath $runKey -Name $runValueName).$runValueName } else { $null }
 $runValueModified = $false
 
@@ -621,12 +630,12 @@ try {
             $effectiveMode = 'Release'
         }
         elseif (Test-DotNet10Sdk) {
-            Write-Output "No release v$version was found ($($release.Reason)). Falling back to -AppMode Source with local .NET 10 SDK."
+            Write-Output "Release v$version is unavailable ($($release.Reason)). Falling back to -AppMode Source with local .NET 10 SDK."
             Stage-AppFromSource -OutAppDir $stagedApp
             $effectiveMode = 'Source'
         }
         else {
-            throw "No release v$version was found ($($release.Reason)) and .NET 10 SDK is not installed for source builds. Install .NET 10 SDK and pass -AppMode Source."
+            throw "Release v$version is unavailable ($($release.Reason)) and .NET 10 SDK is not installed for source builds. Install .NET 10 SDK and pass -AppMode Source."
         }
     }
 
@@ -647,18 +656,22 @@ try {
     # --- 4. Stop ONLY our existing public task and public processes, then swap ---
     $installedExe = Join-Path $resolvedInstallRoot 'app\HQLivePublic.exe'
     $installedVenv = Join-Path $resolvedInstallRoot '.venv'
-    try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch {}
+    if (-not $skipTaskForTest) {
+        Stop-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
+        $taskStopped = $true
+    }
     Stop-OwnedProcesses -ExpectedExe $installedExe -ExpectedVenvDir $installedVenv
     Start-Sleep -Milliseconds 300
 
     if (Test-Path -LiteralPath $resolvedInstallRoot) {
         Move-Item -LiteralPath $resolvedInstallRoot -Destination $backupRoot -Force
+        $backedUp = $true
     }
     Move-Item -LiteralPath $stagingRoot -Destination $resolvedInstallRoot -Force
     $swapped = $true
 
     # Create venv at its final stable path so launchers and .pth are exact.
-    & $basePython -m venv $installedVenv
+    & $basePython -I -m venv --without-pip $installedVenv
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to create virtual environment at $installedVenv (exit $LASTEXITCODE)."
     }
@@ -670,7 +683,7 @@ try {
     $collectorInstalled = Join-Path $resolvedInstallRoot 'collector'
     $pthPath = Join-Path $installedVenv 'Lib\site-packages\hqlive.pth'
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [IO.File]::WriteAllText($pthPath, $collectorInstalled + "`n", $utf8NoBom)
+    [IO.File]::WriteAllText($pthPath, "..\..\..\collector`n", $utf8NoBom)
 
     # --- 5. Seed prices if missing and initialize collector config ---
     $pricesDest = Join-Path $resolvedDataDir 'prices.json'
@@ -685,9 +698,16 @@ try {
     }
 
     # --- 6. Register and start collector task, wait for a NEW healthy heartbeat ---
-    Register-CollectorTask -TaskName $taskName -PythonwExe $venvPythonw -CollectorWorkdir $collectorInstalled -SelectedDataDir $resolvedDataDir
-    $taskRegistered = $true
-    Start-ScheduledTask -TaskName $taskName
+    if ($skipTaskForTest) {
+        Write-Warning 'Test mode: running the installed collector once without Task Scheduler.'
+        & $venvPython -I -m hqlive run --once --data $resolvedDataDir
+        if ($LASTEXITCODE -ne 0) { throw "Collector test pass failed with exit code $LASTEXITCODE." }
+    }
+    else {
+        Register-CollectorTask -TaskName $taskName -PythonwExe $venvPythonw -CollectorWorkdir $collectorInstalled -SelectedDataDir $resolvedDataDir
+        $taskRegistered = $true
+        Start-ScheduledTask -TaskName $taskName -TaskPath '\'
+    }
 
     $deadline = (Get-Date).AddSeconds(30)
     $healthy = $false
@@ -746,7 +766,7 @@ try {
 
     $hasStartProp = $null -ne $appSettingsObj.PSObject.Properties['start_with_windows']
     $startWithWindows = $hasStartProp -and ($appSettingsObj.start_with_windows -eq $true)
-    if ($startWithWindows -or ($hadRunValueBefore -and -not $hasStartProp)) {
+    if (-not $skipStartupForTest -and ($startWithWindows -or ($hadRunValueBefore -and -not $hasStartProp))) {
         if (-not (Test-Path -LiteralPath $runKey)) {
             New-Item -Path $runKey -Force | Out-Null
         }
@@ -754,7 +774,7 @@ try {
         $runValueModified = $true
     }
     elseif ($hadRunValueBefore -and $hasStartProp -and -not $startWithWindows) {
-        Remove-ItemProperty -LiteralPath $runKey -Name $runValueName -ErrorAction SilentlyContinue
+        Remove-ItemProperty -LiteralPath $runKey -Name $runValueName
         $runValueModified = $true
     }
 
@@ -782,12 +802,9 @@ try {
         Remove-Item -LiteralPath $backupRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    if (-not $NoLaunch) {
-        Start-Process -FilePath $installedExe -WorkingDirectory (Split-Path -Parent $installedExe) | Out-Null
-    }
     Write-Output "Installed HQ Live Public Edition v$version ($effectiveMode) to $resolvedInstallRoot."
     Write-Output "Data folder: $resolvedDataDir"
-    Write-Output "Collector task: $taskName"
+    if (-not $skipTaskForTest) { Write-Output "Collector task: $taskName" }
 }
 catch {
     $failure = $_
@@ -815,40 +832,43 @@ catch {
         }
         catch {}
     }
-    if ($swapped -and (Test-Path -LiteralPath $backupRoot)) {
+    if ($backedUp) {
         Write-Warning 'Restoring previous working HQ Live Public installation...'
-        try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch {}
+        if ($taskRegistered) { Stop-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue }
         Stop-OwnedProcesses -ExpectedExe (Join-Path $resolvedInstallRoot 'app\HQLivePublic.exe') -ExpectedVenvDir (Join-Path $resolvedInstallRoot '.venv')
         Start-Sleep -Milliseconds 300
         if (Test-Path -LiteralPath $resolvedInstallRoot) {
             Remove-Item -LiteralPath $resolvedInstallRoot -Recurse -Force -ErrorAction SilentlyContinue
         }
         Move-Item -LiteralPath $backupRoot -Destination $resolvedInstallRoot -Force
-        if ($prior -and $prior.pythonw_exe -and $prior.collector_dir -and $prior.data_dir) {
-            try {
-                Register-CollectorTask -TaskName $taskName -PythonwExe $prior.pythonw_exe -CollectorWorkdir $prior.collector_dir -SelectedDataDir $prior.data_dir
-                Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-            }
-            catch {}
-        }
     }
     elseif ($swapped) {
         Write-Warning 'Rolling back failed first HQ Live Public installation...'
         if ($taskRegistered) {
-            try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch {}
-            try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+            try { Stop-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue } catch {}
+            try { Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false -ErrorAction SilentlyContinue } catch {}
         }
         Stop-OwnedProcesses -ExpectedExe (Join-Path $resolvedInstallRoot 'app\HQLivePublic.exe') -ExpectedVenvDir (Join-Path $resolvedInstallRoot '.venv')
         Start-Sleep -Milliseconds 300
         if (Test-Path -LiteralPath $resolvedInstallRoot) {
             Remove-Item -LiteralPath $resolvedInstallRoot -Recurse -Force -ErrorAction SilentlyContinue
         }
-        if ($shortcutCreated -and (Test-Path -LiteralPath $shortcutPath -PathType Leaf)) {
-            Remove-Item -LiteralPath $shortcutPath -Force -ErrorAction SilentlyContinue
+    }
+    if ($taskStopped -and $prior -and $prior.pythonw_exe -and $prior.collector_dir -and $prior.data_dir) {
+        try {
+            if ($taskRegistered) {
+                Register-CollectorTask -TaskName $taskName -PythonwExe $prior.pythonw_exe -CollectorWorkdir $prior.collector_dir -SelectedDataDir $prior.data_dir
+            }
+            Start-ScheduledTask -TaskName $taskName -TaskPath '\'
         }
+        catch { Write-Warning "Could not restart the previous collector task: $($_.Exception.Message)" }
+    }
+    if ($shortcutCreated -and (Test-Path -LiteralPath $shortcutPath -PathType Leaf)) {
+        Remove-Item -LiteralPath $shortcutPath -Force -ErrorAction SilentlyContinue
     }
     throw $failure
 }
+
 finally {
     if (Test-Path -LiteralPath $stagingRoot) {
         Remove-Item -LiteralPath $stagingRoot -Recurse -Force -ErrorAction SilentlyContinue
@@ -856,4 +876,11 @@ finally {
     if (Test-Path -LiteralPath $downloadTemp) {
         Remove-Item -LiteralPath $downloadTemp -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+if (-not $NoLaunch) {
+    try {
+        Start-Process -FilePath $installedExe -WorkingDirectory (Split-Path -Parent $installedExe)
+    }
+    catch { Write-Warning "HQ Live Public Edition was installed, but could not launch: $($_.Exception.Message)" }
 }

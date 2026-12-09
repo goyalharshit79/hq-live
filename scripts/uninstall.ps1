@@ -17,6 +17,8 @@ $manifestPath = Join-Path $appDataRoot 'install.json'
 $defaultShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\HQ Live Public.lnk'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $runValueName = 'HQLivePublic'
+$skipTaskForTest = $env:HQLIVE_TEST_SKIP_SCHEDULED_TASK -eq '1'
+$skipStartupForTest = $env:HQLIVE_TEST_SKIP_STARTUP_REGISTRY -eq '1'
 
 function Read-JsonFile {
     param([string]$Path)
@@ -63,44 +65,34 @@ function Test-ExactOwnedDirectory {
 
 $manifest = Read-JsonFile -Path $manifestPath
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$taskName = if ($manifest -and -not [string]::IsNullOrWhiteSpace($manifest.task_name)) {
-    [string]$manifest.task_name
-} else {
-    "HQLivePublic-Collector-$sid"
-}
-$installRoot = if ($manifest -and -not [string]::IsNullOrWhiteSpace($manifest.install_root)) {
-    [string]$manifest.install_root
-} else {
-    $defaultInstallRoot
-}
-$appExe = if ($manifest -and -not [string]::IsNullOrWhiteSpace($manifest.app_exe)) {
-    [string]$manifest.app_exe
-} else {
-    Join-Path $installRoot 'app\HQLivePublic.exe'
-}
-$shortcutPath = if ($manifest -and -not [string]::IsNullOrWhiteSpace($manifest.shortcut_path)) {
-    [string]$manifest.shortcut_path
-} else {
-    $defaultShortcut
-}
+$taskName = "HQLivePublic-Collector-$sid"
+$appExe = Join-Path $defaultInstallRoot 'app\HQLivePublic.exe'
 
 # 1. Stop and unregister ONLY the public collector task.
-$existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-if ($existingTask) {
-    try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch {}
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+if (-not $skipTaskForTest) {
+    $existingTask = $null
+    try {
+        $existingTask = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
+    }
+    catch {
+        if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }
+    }
+    if ($existingTask) {
+        Stop-ScheduledTask -InputObject $existingTask -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -InputObject $existingTask -Confirm:$false
+    }
 }
 
 # 2. Stop ONLY processes launched from our installed public paths.
 $exeNorm = $appExe.TrimEnd('\', '/')
-$venvNorm = (Join-Path $installRoot '.venv').TrimEnd('\', '/') + '\'
-$procs = Get-CimInstance Win32_Process -Filter "Name='HQLivePublic.exe' OR Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue
+$venvNorm = (Join-Path $defaultInstallRoot '.venv').TrimEnd('\', '/') + '\'
+$procs = Get-Process -Name HQLivePublic, pythonw, python -ErrorAction SilentlyContinue
 foreach ($proc in $procs) {
-    $path = $proc.ExecutablePath
+    $path = $proc.Path
     if ([string]::IsNullOrWhiteSpace($path)) { continue }
     if ($path.Equals($exeNorm, [StringComparison]::OrdinalIgnoreCase) -or
         $path.StartsWith($venvNorm, [StringComparison]::OrdinalIgnoreCase)) {
-        Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+        Stop-Process -InputObject $proc -Force -ErrorAction SilentlyContinue
     }
 }
 Start-Sleep -Milliseconds 300
@@ -124,19 +116,20 @@ if ($manifest -and $manifest.PSObject.Properties['owned_statusline'] -and $null 
 }
 
 # 4. Remove public Start menu shortcut and HKCU startup entry.
-if (Test-Path -LiteralPath $shortcutPath -PathType Leaf) {
-    Remove-Item -LiteralPath $shortcutPath -Force
+if (Test-Path -LiteralPath $defaultShortcut -PathType Leaf) {
+    Remove-Item -LiteralPath $defaultShortcut -Force
 }
-if ((Test-Path -LiteralPath $runKey) -and ((Get-Item -LiteralPath $runKey).GetValueNames() -contains $runValueName)) {
-    Remove-ItemProperty -LiteralPath $runKey -Name $runValueName -ErrorAction SilentlyContinue
+if (-not $skipStartupForTest -and (Test-Path -LiteralPath $runKey) -and
+    ((Get-Item -LiteralPath $runKey).GetValueNames() -contains $runValueName)) {
+    Remove-ItemProperty -LiteralPath $runKey -Name $runValueName
 }
 
 # 5. Remove ONLY the exact fixed public install root (%LOCALAPPDATA%\Programs\HQLivePublic).
-if (Test-ExactOwnedDirectory -Candidate $installRoot -ExpectedExact $defaultInstallRoot) {
-    Remove-Item -LiteralPath $installRoot -Recurse -Force
+if (Test-ExactOwnedDirectory -Candidate $defaultInstallRoot -ExpectedExact $defaultInstallRoot) {
+    Remove-Item -LiteralPath $defaultInstallRoot -Recurse -Force
 }
-elseif (Test-Path -LiteralPath $installRoot) {
-    Write-Warning "Skipping removal of unexpected install_root '$installRoot' (expected '$defaultInstallRoot')."
+elseif (Test-Path -LiteralPath $defaultInstallRoot) {
+    throw "Cannot remove unexpected install directory type at '$defaultInstallRoot'."
 }
 
 # 6. Preserve history, config, prices, and app settings unless -PurgeData is explicitly requested

@@ -21,7 +21,7 @@ if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
 }
 
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$taskName = if ($manifest -and $manifest.task_name) { [string]$manifest.task_name } else { "HQLivePublic-Collector-$sid" }
+$taskName = "HQLivePublic-Collector-$sid"
 $dataDir = if (-not [string]::IsNullOrWhiteSpace($Data)) {
     $Data
 } elseif ($manifest -and $manifest.data_dir) {
@@ -39,7 +39,7 @@ $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
 "Last boot: $boot"
 "Data folder: $dataDir"
 
-$task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+$task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
 Report 'Collector task running' ($null -ne $task -and $task.State -eq 'Running') ($(if ($task) { "$taskName ($($task.State))" } else { "$taskName missing" }))
 
 $snapshot = Join-Path $dataDir 'agents.json'
@@ -59,7 +59,7 @@ val = loc.get("last_pass") if isinstance(loc, dict) else None
 if isinstance(val, str) and val:
     print(val)
 '@
-        $lines = @($readerCode | & $venvPython - $snapshot 2>$null)
+        $lines = @($readerCode | & $venvPython -I - $snapshot 2>$null)
         if ($LASTEXITCODE -eq 0) {
             $pass = [string]($lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 1)
             if ([string]::IsNullOrWhiteSpace($pass)) { $pass = $null }
@@ -105,9 +105,11 @@ else {
     Report 'Installed collector venv' $false "missing at $venvPython"
 }
 
-$runProps = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
+$runProps = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name HQLivePublic -ErrorAction SilentlyContinue
 $autoStart = if ($runProps) { $runProps.HQLivePublic } else { $null }
-$appProcs = Get-Process -Name 'HQLivePublic' -ErrorAction SilentlyContinue
+$appExe = Join-Path $env:LOCALAPPDATA 'Programs\HQLivePublic\app\HQLivePublic.exe'
+$appProcs = @(Get-Process -Name 'HQLivePublic' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -eq $appExe })
 if ($autoStart) {
     Report 'App started with Windows' ([bool]$appProcs) ($(if ($appProcs) { "pid $($appProcs[0].Id)" } else { 'not running' }))
 }
