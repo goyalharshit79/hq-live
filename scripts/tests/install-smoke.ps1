@@ -80,7 +80,7 @@ try {
     # Edit config.json and prices.json; verify reinstall preserves both AND reuses DataDir without flags.
     $cfgPath = Join-Path $dataDir 'config.json'
     $cfg = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $cfg.collect_interval_s = 25
+    $cfg | Add-Member -NotePropertyName collect_interval_s -NotePropertyValue 25 -Force
     $cfg | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $cfgPath -Encoding UTF8
 
     $pricesPath = Join-Path $dataDir 'prices.json'
