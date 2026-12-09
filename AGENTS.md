@@ -28,7 +28,7 @@ Verify the machine meets the requirements before running the installer:
 # 2. Python 3.12+ with venv and pythonw.exe (3.14+ adds zstd support for compressed Codex rollouts)
 py -3 -c "import os, sys, venv; exe = sys.executable; print(sys.version, exe, os.path.isfile(os.path.join(os.path.dirname(exe), 'pythonw.exe')))"
 
-# 3. .NET 10 SDK (required for -AppMode Source, including until a GitHub release v<VERSION> exists)
+# 3. Optional: .NET 10 SDK (only for -AppMode Source; the default install downloads a prebuilt release)
 dotnet --list-sdks
 ```
 
@@ -39,7 +39,7 @@ If prerequisites are missing, install them and repeat the preflight checks above
   winget install --id Python.Python.3.14 -e
   ```
   (Or `winget install --id Python.Python.3.12 -e` if 3.14 is unavailable.)
-- **.NET 10 SDK (required for `-AppMode Source` and unreleased checkouts):**
+- **.NET 10 SDK (only if building from source with `-AppMode Source`):**
   ```powershell
   winget install --id Microsoft.DotNet.SDK.10 -e
   ```
@@ -92,13 +92,7 @@ Ordinary ChatGPT chats are account history. HQ Live has no supported local ChatG
 
 ## 3. Install HQ Live Public Edition
 
-Until a GitHub release `v<VERSION>` exists on the repository, install with `-AppMode Source` (requires the .NET 10 SDK):
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -AppMode Source
-```
-
-Once a matching GitHub release `v<VERSION>` is published, you can omit `-AppMode Source` to use the default `-AppMode Auto` from the checkout root (no admin privileges required):
+Run the installer from the checkout root (no admin privileges required). The default `-AppMode Auto` downloads and verifies the prebuilt app from the GitHub release `v<VERSION>`, so no .NET SDK is needed:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
@@ -113,7 +107,7 @@ Inspect `$LASTEXITCODE` — it must be `0`.
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -AppMode Release
   ```
-- **Force source build (required until a release `v<VERSION>` exists on the repository; requires .NET 10 SDK):**
+- **Force source build (development or unreleased checkouts; requires .NET 10 SDK):**
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -AppMode Source
   ```

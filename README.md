@@ -14,20 +14,14 @@ The agent will follow [`AGENTS.md`](AGENTS.md) to clone the repository, verify p
 
 On Windows 10 (build 17763 / 1809+) or Windows 11 x64 with **Python 3.12+**:
 
-Until a GitHub release `v<VERSION>` exists on the repository, pass `-AppMode Source` (requires the **.NET 10 SDK**):
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -AppMode Source
-```
-
-Once a matching GitHub release `v<VERSION>` is published, `-AppMode Auto` is the default:
+The default `-AppMode Auto` downloads the prebuilt app from the matching GitHub release, so no .NET SDK is needed:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 ```
 
 - **Default (`-AppMode Auto`):** Checks for the version-matched `HQLivePublic-win-x64.zip` and `.sha256` checksum on GitHub Releases (no .NET SDK required), validates the checksum and archive before extracting (failing closed on checksum or payload errors), and prints a clear message if it falls back to `-AppMode Source` because no release was found.
-- **Build from source (required until a release `v<VERSION>` exists):** `.\scripts\install.ps1 -AppMode Source` (requires .NET 10 SDK).
+- **Build from source (for development or unreleased checkouts):** `.\scripts\install.ps1 -AppMode Source` (requires .NET 10 SDK).
 - **Custom local data folder:** `.\scripts\install.ps1 -DataDir "C:\Data\hqlive"` (keeps the app and scheduled collector task pointed at the same folder).
 - **Optional Claude Code status line:** `.\scripts\install.ps1 -EnableStatusLine` (off by default; preserves any existing custom `statusLine` in Claude settings).
 - **Unsigned release note:** If an initial release binary is unsigned, Windows Defender SmartScreen may display a prompt on first launch ("More info" -> "Run anyway").
@@ -37,7 +31,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 - **Windows x64**, build 17763 (Windows 10 1809) or newer. No administrator privileges required.
 - **Python 3.12+** with `venv` and `pythonw.exe` (stdlib-only at runtime; no third-party packages required).
   - **Compressed Codex rollouts (`.jsonl.zst`):** The collector checks for Python's stdlib `compression.zstd` module (available in **Python 3.14+**). On Python 3.12–3.13, uncompressed `.jsonl` rollouts work normally and `.jsonl.zst` archives are counted in `skipped_zst`.
-- **.NET 10 SDK** is required when building from source (`-AppMode Source`), including until a GitHub release `v<VERSION>` exists on the repository.
+- **.NET 10 SDK** is only required when building from source (`-AppMode Source`).
 
 ## What it reads
 
