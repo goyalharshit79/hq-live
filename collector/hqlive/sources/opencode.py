@@ -7,6 +7,7 @@ from contextlib import closing
 from dataclasses import dataclass, replace
 from itertools import chain
 
+from ..config import opencode_schema
 from ..models import TOKEN_FIELDS, UsageRow, tokens
 from ..source import SourceResult, make_run
 from ..state import sqlite_marks
@@ -107,17 +108,14 @@ def _latest_id(cached):
 
 
 def _harvest(db, previous, cutoff):
-    fields = {row["name"] for row in db.execute("PRAGMA table_info(message)")}
-    sessions, messages = "session", "message"
-    if not fields:
-        sessions, messages = "session_v2", "session_message"
-        fields = {row["name"] for row in db.execute("PRAGMA table_info(session_message)")}
-    if not fields:
-        raise ValueError("OpenCode message table missing")
+    schema = opencode_schema(db)
+    if schema is None:
+        raise ValueError("OpenCode database schema not recognised")
+    sessions, messages, fields, parts = schema
     session_columns = {row["name"] for row in db.execute(f"PRAGMA table_info({sessions})")}
     projection = ", ".join(key if key in session_columns else f"NULL AS {key}"
                            for key in _SESSION_FIELDS)
-    has_parts = bool(db.execute("PRAGMA table_info(part)").fetchone())
+
     updated = "time_updated" if "time_updated" in fields else "time_created"
     updated_index = _index_on(db, messages, updated)
     projection_msg = f"id, session_id, time_created, {updated} AS changed, data"
@@ -194,7 +192,7 @@ def _harvest(db, previous, cutoff):
         session = current[key]
         session["deleted_usage"][msg_id] = session["messages"].pop(msg_id)
 
-    if has_parts:
+    if parts:
         for key in candidates:
             current[key]["tool_calls"] = 0
         for placeholders, batch in _batches(candidates):
@@ -205,8 +203,7 @@ def _harvest(db, previous, cutoff):
                 GROUP BY session_id
             """, batch):
                 current[key]["tool_calls"] = count
-        if messages == "message" and {"id", "message_id", "time_created"} <= {
-                row["name"] for row in db.execute("PRAGMA table_info(part)")}:
+        if messages == "message" and {"id", "message_id", "time_created"} <= parts:
             for key in candidates:
                 session = current[key]
                 session["task"] = session["task"] or _first_prompt(db, key)

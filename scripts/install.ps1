@@ -7,7 +7,8 @@ param(
     [switch]$EnableStatusLine,
     [string]$ReleaseRepo = '',
     [string]$ReleaseDir = '',
-    [switch]$NoLaunch
+    [switch]$NoLaunch,
+    [switch]$AllowNoSources
 )
 
 $ErrorActionPreference = 'Stop'
@@ -584,6 +585,7 @@ $backupRoot = Join-Path $programsRoot ".HQLivePublic-backup-$stagingId"
 $effectiveMode = $AppMode
 $swapped = $false
 $taskRegistered = $false
+$sourceFailureExitCode = 0
 $settingsUpdated = $false
 $priorSettingsExisted = Test-Path -LiteralPath $settingsPath -PathType Leaf
 $priorSettingsBytes = if ($priorSettingsExisted) { [IO.File]::ReadAllBytes($settingsPath) } else { $null }
@@ -679,9 +681,39 @@ try {
         Copy-Item -LiteralPath $pricesSrc -Destination $pricesDest -Force
     }
 
-    & $venvPython -I -m hqlive init --data $resolvedDataDir
+    $initOut = & $venvPython -I -m hqlive init --data $resolvedDataDir --json
     if ($LASTEXITCODE -ne 0) {
-        throw "Collector init failed with exit code $LASTEXITCODE."
+        $initOut | Write-Output
+        throw "Collector init failed. Check config.json in $resolvedDataDir."
+    }
+
+    $sourceReport = ($initOut -join "`n") | ConvertFrom-Json
+    $sourceRows = @($sourceReport.sources.PSObject.Properties | Where-Object Name -ne 'statusline')
+    $foundSources = @($sourceRows | Where-Object { $_.Value.status -eq 'found' })
+    $hasTranscriptSource = @($foundSources | Where-Object Name -ne 'claude_desktop').Count -gt 0
+    $unreadableSources = @($sourceRows | Where-Object { $_.Value.status -eq 'unreadable' })
+    Write-Output ('{0,-16} {1,-15} {2,8}  {3,-29} {4}' -f 'Source','Status','Sessions','Newest','Path')
+    foreach ($row in $sourceRows) {
+        $source = $row.Value
+        Write-Output ('{0,-16} {1,-15} {2,8}  {3,-29} {4}' -f $row.Name,$source.status,$source.session_count,$source.newest_at,$source.path)
+        if ($source.status -ne 'found') {
+            Write-Output "  $($source.detail). $($source.hint)"
+        }
+    }
+    if ((-not $hasTranscriptSource) -or ($unreadableSources.Count -gt 0)) {
+        Write-Warning '========== HQ LIVE AGENT DATA DISCOVERY =========='
+        if (-not $hasTranscriptSource) {
+            Write-Warning 'No usable agent session data was found. Run a local coding task or set the correct source path in config.json.'
+        }
+        foreach ($row in $unreadableSources) {
+            Write-Warning "$($row.Name) at $($row.Value.path) - $($row.Value.detail). $($row.Value.hint)"
+        }
+        Write-Warning "See 'Find the user''s agent data' in AGENTS.md. Use -AllowNoSources to continue with these warnings."
+        Write-Warning '=================================================='
+        if (-not $AllowNoSources) {
+            $sourceFailureExitCode = 20
+            throw 'Agent data discovery failed (exit code 20).'
+        }
     }
 
     # --- 6. Register and start collector task, wait for a NEW healthy heartbeat ---
@@ -691,13 +723,12 @@ try {
 
     $deadline = (Get-Date).AddSeconds(30)
     $healthy = $false
-    $lastDoctorJson = ''
+    $parsedDoctor = $null
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 500
-        $doctorOut = & $venvPython -I -m hqlive doctor --data $resolvedDataDir --json 2>$null
+        $doctorOut = & $venvPython -I -m hqlive doctor --data $resolvedDataDir --json --collection-only 2>$null
         if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($doctorOut)) {
-            $lastDoctorJson = $doctorOut -join "`n"
-            $parsedDoctor = $lastDoctorJson | ConvertFrom-Json
+            $parsedDoctor = ($doctorOut -join "`n") | ConvertFrom-Json
             $newLastPass = $parsedDoctor.snapshot.last_pass
             if ($parsedDoctor.ok -eq $true -and -not [string]::IsNullOrWhiteSpace($newLastPass) -and $newLastPass -ne $previousLastPass) {
                 $healthy = $true
@@ -707,6 +738,39 @@ try {
     }
     if (-not $healthy) {
         throw "Collector task '$taskName' did not produce a new healthy heartbeat within 30 seconds."
+    }
+
+    $firstPass = $parsedDoctor.snapshot.heartbeat
+    foreach ($row in $foundSources) {
+        $name = $row.Name
+        $count = if ($name -eq 'claude_desktop') { $firstPass.desktop_matches } else { $firstPass.run_counts.$name }
+        if ($count -gt 0) {
+            $unit = if ($name -eq 'claude_desktop') { 'linked session(s)' } else { 'run(s)' }
+            Write-Output "First collector pass: $name produced $count $unit."
+            continue
+        }
+        $reason = if ($name -eq 'claude_desktop') {
+            'Desktop metadata had no matching Claude Code transcript in this pass. Check claude_home and run a new desktop Code task.'
+        }
+        else {
+            "Check the first-pass diagnostics and configured path. Sessions outside history_days ($($parsedDoctor.history_days)) are skipped. Run a fresh task and check doctor --json."
+        }
+        Write-Warning "First collector pass: $name produced zero runs. $reason"
+    }
+    if ($firstPass.errors -or $firstPass.skipped_zst) {
+        Write-Warning '========== HQ LIVE FIRST COLLECTOR PASS =========='
+        foreach ($issue in $firstPass.errors) { Write-Warning $issue }
+        if ($firstPass.skipped_zst) {
+            Write-Warning 'Codex compressed rollouts require Python 3.14 or later.'
+        }
+        Write-Warning '=================================================='
+        if (@($firstPass.errors | Where-Object { $_ -like 'prices.json:*' -or $_ -like 'limits statusline:*' }).Count -gt 0) {
+            throw 'Collector reported an output configuration error.'
+        }
+        if (-not $AllowNoSources) {
+            $sourceFailureExitCode = 20
+            throw 'The first collector pass reported agent data errors (exit code 20).'
+        }
     }
 
     # --- 7. Persist app data_folder (only after heartbeat succeeds) and optional status line ---
@@ -847,6 +911,7 @@ catch {
             Remove-Item -LiteralPath $shortcutPath -Force -ErrorAction SilentlyContinue
         }
     }
+    if ($sourceFailureExitCode -ne 0) { exit $sourceFailureExitCode }
     throw $failure
 }
 finally {

@@ -25,9 +25,12 @@ def isolated_env(tmp_path, monkeypatch):
     local_app.mkdir()
     monkeypatch.setenv("USERPROFILE", str(profile))
     monkeypatch.setenv("LOCALAPPDATA", str(local_app))
+    monkeypatch.setenv("APPDATA", str(profile / "roaming"))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv("OPENCODE_DB", raising=False)
+    monkeypatch.delenv("OPENCODE_DISABLE_CHANNEL_DB", raising=False)
     return profile, local_app
 
 
@@ -45,10 +48,10 @@ def test_discovery_precedence_and_input_probing(isolated_env, tmp_path, monkeypa
     # A .claude directory with only settings.json does NOT establish transcripts exist.
     write_json(profile / ".claude" / "settings.json", {"theme": "dark"})
     probed = probe_sources(cfg)
-    assert probed["claude"]["status"] == "absent"
-    assert probed["codex"]["status"] == "absent"
-    assert probed["claude_desktop"]["status"] == "absent"
-    assert probed["opencode"]["status"] == "absent"
+    assert probed["claude"]["status"] == "empty"
+    assert probed["codex"]["status"] == "not_installed"
+    assert probed["claude_desktop"]["status"] == "not_installed"
+    assert probed["opencode"]["status"] == "not_installed"
 
     # Environment overrides beat %USERPROFILE% defaults.
     env_claude = tmp_path / "env-claude"
@@ -99,7 +102,7 @@ def test_zero_tools_healthy_and_later_source_appearance(isolated_env, tmp_path, 
     report = json.loads(capsys.readouterr().out)
     assert report["ok"] is True
     assert report["machine"] == "local"
-    assert report["sources"]["claude"]["status"] == "absent"
+    assert report["sources"]["claude"]["status"] == "not_installed"
     assert report["database"]["status"] == "ok"
 
     # A tool installed later appears automatically without re-running init.
@@ -114,7 +117,7 @@ def test_zero_tools_healthy_and_later_source_appearance(isolated_env, tmp_path, 
     capsys.readouterr()
     assert main(["doctor", "--data", str(data), "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert report["sources"]["claude"]["status"] == "available"
+    assert report["sources"]["claude"]["status"] == "found"
 
 
 def test_explicit_disable_gates_sources_and_enrichments(isolated_env, tmp_path):
@@ -155,7 +158,7 @@ def test_explicit_disable_gates_sources_and_enrichments(isolated_env, tmp_path):
     assert probed["claude"]["status"] == "disabled"
     assert probed["claude_desktop"]["status"] == "disabled"
     assert probed["opencode"]["status"] == "disabled"
-    assert probed["codex"]["status"] == "available"
+    assert probed["codex"]["status"] == "found"
 
     hb, _ = collect(cfg)
     assert hb["errors"] == []
@@ -414,3 +417,169 @@ def test_powershell_scripts_parse_and_helpers_work_in_ps51(tmp_path):
         capture_output=True, text=True, check=True,
     )
     assert "HELPERS_OK|" in res2.stdout
+
+
+@pytest.mark.parametrize("codex_relative", [
+    "Packages/OpenAI.Codex_test/LocalCache/Roaming/Codex/.codex",
+    "OpenAI/OpenAI.CodexPrimaryRuntime.test/LocalState/.codex",
+])
+def test_discover_and_collect_packaged_codex_and_claude_desktop(isolated_env, tmp_path, capsys, codex_relative):
+    profile, local_app = isolated_env
+    data = tmp_path / "data"
+    (profile / ".codex").mkdir()
+    codex_home = local_app / codex_relative
+    codex_rows = records("codex.jsonl")
+    stamp(codex_rows, local_time())
+    jsonl(codex_home / "archived_sessions/rollout-one.jsonl", codex_rows)
+    jsonl(codex_home / "sessions/2026/01/01/rollout-one.jsonl", codex_rows)
+    jsonl(codex_home / "session_index.jsonl", records("codex-index.jsonl"))
+    desktop = local_app / "Packages/Claude_test/LocalCache/Local/Claude-Data"
+    human, call, answer, _ = records("claude.jsonl")
+    stamp([human, call, answer], local_time())
+    jsonl(profile / ".claude/projects/demo/main.jsonl", [human, call, answer])
+    write_json(desktop / "acct/claude-code-sessions/org/ws/local_demo.json",
+               {"sessionId": "desktop", "cliSessionId": "main"})
+    write_json(profile / ".claude/sessions/123.json", {"sessionId": "main"})
+
+    assert main(["init", "--data", str(data), "--json"]) == 0
+    info = json.loads(capsys.readouterr().out)["sources"]
+    assert info["codex"]["status"] == info["claude_desktop"]["status"] == "found"
+    assert info["codex"]["path"] == str(codex_home)
+    assert info["codex"]["session_count"] == 1  # Active and archived copies share a session.
+    assert info["codex"]["newest_at"] and info["codex"]["session_index_present"]
+    assert info["claude"]["live_file_count"] == 1
+    assert info["claude_desktop"]["path"] == str(desktop)
+    assert info["claude_desktop"]["session_count"] == 1
+    assert json.loads((data / "config.json").read_bytes())["discovered_paths"]["codex"]["path"] == str(codex_home)
+
+    assert main(["sources", "--data", str(data), "--json"]) == 0
+    candidates = json.loads(capsys.readouterr().out)["sources"]["codex"]["candidates"]
+    assert any(row["status"] == "empty" and not row["selected"] for row in candidates)
+    assert any(row["path"] == str(codex_home) and row["selected"] for row in candidates)
+    assert main(["run", "--data", str(data), "--once"]) == 0
+    heartbeat = json.loads(capsys.readouterr().out)
+    assert heartbeat["run_counts"] == {"claude": 1, "codex": 1}
+    assert heartbeat["desktop_matches"] == 1
+
+
+def test_saved_env_path_survives_scheduler_environment_and_config_wins(isolated_env, tmp_path, monkeypatch, capsys):
+    profile, _ = isolated_env
+    data = tmp_path / "data"
+    home = tmp_path / "custom home"
+    rows = records("codex.jsonl")
+    stamp(rows, local_time())
+    jsonl(home / "archived_sessions/rollout-only.jsonl", rows)
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    assert main(["init", "--data", str(data)]) == 0
+    capsys.readouterr()
+    monkeypatch.delenv("CODEX_HOME")
+    assert Config.load(data).resolved_path("codex") == home
+    assert main(["run", "--once", "--data", str(data)]) == 0
+    assert json.loads(capsys.readouterr().out)["run_counts"]["codex"] == 1
+    settings = json.loads((data / "config.json").read_bytes())
+    settings["codex_home"] = str(profile / "explicit-missing")
+    write_json(data / "config.json", settings)
+    report = probe_sources(Config.load(data))["codex"]
+    assert report["status"] == "not_installed" and report["origin"] == "config"
+    assert any(row["status"] == "found" and not row["selected"] for row in report["candidates"])
+
+
+def test_unreadable_transcripts_show_metadata_only(isolated_env, tmp_path, monkeypatch):
+    profile, _ = isolated_env
+    home = profile / ".claude"
+    valid = home / "projects/working/good.jsonl"
+    blocked = home / "projects/locked"
+    jsonl(valid, records("claude.jsonl"))
+    broken = valid.with_name("broken.jsonl")
+    broken.write_text("private malformed text\n")
+    blocked.mkdir()
+    scandir = os.scandir
+
+    def inaccessible(path):
+        if Path(path) == blocked:
+            raise PermissionError("private exception detail")
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", inaccessible)
+    report = probe_sources(Config(tmp_path / "data"))["claude"]
+    assert report["status"] == "unreadable"
+    assert report["session_count"] == 1
+    assert "PermissionError" in report["detail"]
+    assert "private" not in json.dumps(report)
+
+
+@pytest.mark.parametrize(("sessions", "messages"), [("session", "message"), ("session_v2", "session_message")])
+def test_opencode_schema_and_env_db(isolated_env, tmp_path, monkeypatch, sessions, messages):
+    profile, _ = isolated_env
+    root = tmp_path / "xdg/opencode"
+    root.mkdir(parents=True)
+    path = root / "custom.db"
+    monkeypatch.setenv("XDG_DATA_HOME", str(root.parent))
+    monkeypatch.setenv("OPENCODE_DB", path.name)
+    cfg = Config(tmp_path)
+    with sqlite3.connect(path) as db:
+        db.executescript(f"""
+            PRAGMA user_version=7;
+            CREATE TABLE {sessions} (id TEXT, time_updated INTEGER);
+            CREATE TABLE {messages} (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+        """)
+    assert probe_sources(cfg)["opencode"]["status"] == "empty"
+    with sqlite3.connect(path) as db:
+        db.execute(f"INSERT INTO {sessions} VALUES ('demo', 1700000000000)")
+    info = probe_sources(cfg)["opencode"]
+    assert (info["status"], info["session_count"], info["schema_version"]) == ("found", 1, 7)
+    assert info["schema"] == f"{sessions}/{messages}"
+    assert info["path"] == str(path)
+    assert info["newest_at"] is not None
+
+    with sqlite3.connect(path) as db:
+        db.execute(f"DROP TABLE {messages}")
+    info = probe_sources(cfg)["opencode"]
+    assert info["status"] == "unreadable" and "user_version 7" in info["detail"]
+    assert "migrate" in info["hint"]
+
+
+def test_opencode_detects_legacy_store_and_channel_databases(isolated_env, tmp_path, monkeypatch):
+    profile, _ = isolated_env
+    root = profile / ".local/share/opencode"
+    write_json(root / "storage/session/project/session.json", {"id": "legacy"})
+    cfg = Config(tmp_path)
+    info = probe_sources(cfg)["opencode"]
+    assert info["status"] == "unreadable" and info["legacy_session_count"] == 1
+    assert "migrate" in info["hint"]
+
+    channel_db = root / "opencode-custom.db"
+    with sqlite3.connect(channel_db) as db:
+        db.executescript("""
+            CREATE TABLE session (id TEXT, time_updated INTEGER);
+            CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+            INSERT INTO session VALUES ('demo', 1700000000000);
+        """)
+    info = probe_sources(cfg)["opencode"]
+    assert info["status"] == "found" and info["path"] == str(channel_db)
+    assert info["origin"] == "default"
+    monkeypatch.setenv("OPENCODE_DISABLE_CHANNEL_DB", "true")
+    info = probe_sources(cfg)["opencode"]
+    assert info["status"] == "unreadable"
+    assert info["path"] == str(root / "opencode.db")
+    assert info["origin"] == "env:OPENCODE_DISABLE_CHANNEL_DB"
+
+
+def test_compressed_codex_discovery_matches_interpreter_support(isolated_env, tmp_path, capsys):
+    from hqlive.config import zstd
+
+    profile, _ = isolated_env
+    archive = profile / ".codex/archived_sessions/rollout-test.jsonl.zst"
+    archive.parent.mkdir(parents=True)
+    rows = records("codex.jsonl")
+    stamp(rows, local_time())
+    payload = "".join(json.dumps(row) + "\n" for row in rows).encode()
+    archive.write_bytes(zstd.compress(payload) if zstd is not None else b"unavailable")
+    report = probe_sources(Config(tmp_path / "data"))["codex"]
+    if zstd is None:
+        assert report["status"] == "unreadable"
+        assert "3.14" in report["hint"]
+    else:
+        assert report["status"] == "found" and report["session_count"] == 1
+        assert main(["run", "--once", "--data", str(tmp_path / "data")]) == 0
+        assert json.loads(capsys.readouterr().out)["run_counts"] == {"codex": 1}

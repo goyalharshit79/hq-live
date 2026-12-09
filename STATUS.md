@@ -18,5 +18,6 @@ None set.
 - `.NET 10 SDK` is not installed on this machine; C# build/xUnit tests are pending on a build-capable machine.
 
 ## Last session
-- Fixed all 13 review findings (PowerShell 5.1 probe quoting, fail-closed Auto release checks, safe heartbeat JSON reader, rollback & startup reconciliation, exact uninstall/purge paths, explicit release repo, .NET 10 contract test, WinUI `--data` override separation, live device-health tick refresh) plus AGENTS.md/README.md branch and Source-mode docs on `public-edition`.
-- Verified: `.venv\Scripts\python.exe -m pytest -q` (61 passed), PowerShell 5.1 AST parse (0 errors), isolated `Test-PythonCandidate` probe with `py -3` under PS 5.1, and UTF-8 BOM check on all 42 C#/XAML files.
+- Implemented Windows source discovery, saved source paths, counts and hints, and install exit 20 on source failures on `feat/source-discovery`.
+- Verified 69 Python tests, 3 targeted Python 3.14 tests, and PowerShell 5.1 parsing plus synthetic installer source-gate checks.
+- The sandbox denied writes to the linked worktree Git index. Changes remain in the checkout.
